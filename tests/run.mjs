@@ -1,0 +1,34 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const here = path.dirname(fileURLToPath(import.meta.url)), status = path.join(here, "../scripts/agent-status.mjs");
+const suites = {
+  base: dir => ["check-base.mjs", status, dir],
+  collect: dir => ["check.mjs", "collect", dir],
+  ui: dir => ["check.mjs", "ui", dir],
+  render: dir => ["check-render.mjs", dir],
+  "guard-A": dir => ["check-guard.mjs", dir, "A"],
+  "guard-BC": dir => ["check-guard.mjs", dir, "BC"],
+  "guard-DEG": dir => ["check-guard.mjs", dir, "DEG"],
+  verify: dir => ["check-verify.mjs", dir],
+  docs: () => ["check-docs.mjs"],
+};
+const groups = { guard: ["guard-A", "guard-BC", "guard-DEG"] };
+const names = process.argv.slice(2).length ? process.argv.slice(2).flatMap(name => groups[name] ?? name) : Object.keys(suites);
+const unknown = names.filter(name => !suites[name]);
+if (unknown.length) { console.error(`알 수 없는 테스트: ${unknown.join(", ")} (가능: ${[...Object.keys(groups), ...Object.keys(suites)].join(", ")})`); process.exit(2); }
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
+const results = await Promise.all(names.map(name => new Promise(ok => {
+  const [file, ...args] = suites[name](path.join(temp, name));
+  const child = spawn("node", [path.join(here, file), ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", data => output += data);
+  child.on("close", code => ok({ name, code, output }));
+})));
+for (const { name, code, output } of results) console.log(`== ${name} (exit ${code})\n${output.trim()}`);
+const failed = results.filter(r => r.code !== 0).map(r => r.name);
+if (!failed.length) fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+console.log(failed.length ? `FAILED ${failed.join(" ")} (${temp})` : "ALL_OK");
+process.exit(failed.length ? 1 : 0);

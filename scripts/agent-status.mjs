@@ -2,13 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseMarker } from "./spec.mjs";
 
 const now = Date.now();
 const scripts = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(scripts, "..");
 const args = process.argv.slice(2);
 const rebuilding = args[0] === "--rebuild";
-const tool = (!rebuilding && args[0]) || "claude";
+const publishing = args[0] === "--publish";
+const tool = (!rebuilding && !publishing && args[0]) || "claude";
 const runtime = args[1] ?? path.join(root, ".runtime");
 const file = name => path.join(runtime, name);
 const TOKEN_KEYS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
@@ -107,10 +109,12 @@ function phaseOf(role) {
 function describeCall(input, base) {
   const call = input.tool_input ?? {};
   const role = call.subagent_type || "general-purpose";
+  const marker = parseMarker(call.prompt);
   return {
     ...base, id: input.tool_use_id ?? "", parent_id: base.session, phase: phaseOf(role), role, tool,
     model: call.model ?? agentModel(role), task: call.description ?? null, status: "requested",
     duration_ms: null, tokens: null, tool_use_id: input.tool_use_id ?? null, note: "",
+    work: marker?.task ?? null, step: marker?.step ?? null,
   };
 }
 
@@ -154,6 +158,8 @@ function describeWorker(input, base, log) {
     duration_ms: stopped && mine.at(-1)?.event === "SubagentStart" ? base.ts - mine.at(-1).ts : null,
     tokens: transcript.tokens ?? null,
     tool_use_id: known ?? call?.tool_use_id ?? null,
+    work: call?.work ?? mine.findLast(e => e.work)?.work ?? null,
+    step: call?.step ?? mine.findLast(e => e.step != null)?.step ?? null,
     note,
   };
 }
@@ -195,8 +201,8 @@ function publish() {
     const events = loadLog(log);
     const counted = largestBy(events.filter(e => e.id && e.tokens), e => e.id);
     const snapshots = largestBy(events.filter(e => e.event === "LeadUsage"), e => e.session);
-    const visible = events.filter(e => e.role && e.event !== "PreToolUse"
-      && (e.event !== "LeadUsage" || snapshots.get(e.session) === e)).slice(-500);
+    const visible = events.filter(e => e.event === "Verify" || (e.role && e.event !== "PreToolUse"
+      && (e.event !== "LeadUsage" || snapshots.get(e.session) === e))).slice(-500);
     const totals = Object.fromEntries(TOKEN_KEYS.map(key =>
       [key, [...counted.values()].reduce((sum, e) => sum + e.tokens[key], 0)]));
     const meta = { published: Date.now(), nodes: counted.size, totals: counted.size ? totals : null };
@@ -217,7 +223,7 @@ function convert(events) {
   const transcriptOf = session => path.join(transcripts, `${session}.jsonl`);
   const log = [];
   for (const old of events) {
-    if (old.event === "PreToolUse") { log.push(old); continue; }
+    if (old.event === "PreToolUse" || old.event === "Verify") { log.push(old); continue; }
     const worker = old.event.startsWith("Subagent");
     const input = {
       hook_event_name: old.event, session_id: old.session, transcript_path: transcriptOf(old.session),
@@ -231,7 +237,7 @@ function convert(events) {
     next.tool = old.tool ?? old.source ?? next.tool;
     log.push(next);
   }
-  for (const session of new Set(log.map(e => e.session))) {
+  for (const session of new Set(log.filter(e => e.event !== "Verify").map(e => e.session))) {
     if (log.some(e => e.session === session && ["SessionEnd", "LeadUsage"].includes(e.event))) continue;
     log.push(describe({ hook_event_name: "LeadUsage", session_id: session, transcript_path: transcriptOf(session) }, now, log));
   }
@@ -260,6 +266,8 @@ function rebuild() {
 try {
   if (rebuilding) {
     rebuild();
+  } else if (publishing) {
+    fs.mkdirSync(runtime, { recursive: true });
   } else {
     const input = JSON.parse(fs.readFileSync(0, "utf8"));
     if (typeof input?.hook_event_name !== "string") throw new Error("invalid hook input");
@@ -277,5 +285,5 @@ try {
   publish();
 } catch (error) {
   console.error(`agent-status: ${String(error?.message).replace(/\s+/g, " ")}`);
-  process.exitCode = rebuilding ? 1 : 0;
+  process.exitCode = rebuilding || publishing ? 1 : 0;
 }

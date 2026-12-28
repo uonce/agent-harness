@@ -60,6 +60,10 @@ nav select { max-width:340px; min-width:0; padding:4px 8px; border:1px solid var
 .chip { display:inline-flex; align-items:center; gap:5px; padding:0 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; line-height:20px; white-space:nowrap; }
 .chip.tool { --hue:var(--other); border-color:var(--hue); background:color-mix(in srgb, var(--hue) 10%, white); }
 .chip.tool::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--hue); }
+.chip.model { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.chip.check { flex:none; border-color:var(--hue); background:color-mix(in srgb, var(--hue) 10%, white); }
+.chip.pass { --hue:var(--done); } .chip.unverified { --hue:var(--stopped); border-style:dashed; }
+.chip.check.fail { --hue:var(--fail); }
 .chip.claude { --hue:var(--claude); } .chip.codex { --hue:var(--codex); } .chip.gemini { --hue:var(--gemini); }
 .foot { font-size:12px; color:var(--muted); white-space:nowrap; }
 #zoom { position:absolute; right:16px; bottom:16px; display:flex; background:var(--surface); border:1px solid var(--line); border-radius:8px; overflow:hidden; box-shadow:0 1px 3px rgb(20 30 50 / .1); }
@@ -72,6 +76,7 @@ nav select { max-width:340px; min-width:0; padding:4px 8px; border:1px solid var
 #inspector h3 { font-size:13px; margin:20px 0 6px; }
 dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 16px; margin:0; }
 dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+.command { white-space:pre-wrap; }
 dl.sums { column-gap:0; }
 dl.sums dd { text-align:right; font-variant-numeric:tabular-nums; }
 dl.sums .sum { padding-top:5px; border-top:1px solid var(--line); font-weight:600; }
@@ -137,7 +142,11 @@ const cache = t => t.cache_read_input_tokens + t.cache_creation_input_tokens;
 const sum = t => t.input_tokens + t.output_tokens + cache(t);
 const brief = t => `in ${short(t.input_tokens)} / out ${short(t.output_tokens)} / cache ${short(cache(t))}`;
 const badge = s => el("span", `state ${s}`, el("span", "icon", LABEL[s][0]), LABEL[s][1]);
-const chips = n => el("div", "chips", el("span", `chip tool ${n.tool}`, n.tool), el("span", "chip", n.model ?? "모델 미상"));
+const CHECK = { pass:["✓","검증 통과"], fail:["✕","검증 실패"], unverified:["?","미검증"] };
+const checkOf = n => n.verify ? (n.verify.status === "pass" ? "pass" : "fail") : !n.lead && n.phase === "execute" && n.status !== "running" ? "unverified" : null;
+const checkChip = n => { const c = checkOf(n); return c && el("span", `chip check ${c}`, el("span", "", CHECK[c][0]), CHECK[c][1]); };
+const chips = n => el("div", "chips", el("span", `chip tool ${n.tool}`, n.tool), el("span", "chip model", n.model ?? "모델 미상"), checkChip(n));
+const took = ms => ms < 1000 ? `${ms}ms` : span(ms);
 const spent = n => n.since != null ? (n.worked ?? 0) + Date.now() - n.since : n.worked;
 
 let nodes = [], selected = null, session = null, picked = false, tab = "flow", drawn = "", fitted = null, ticks = [];
@@ -161,14 +170,19 @@ function collect(events) {
     finish(n, ts, ms);
   };
   for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
+    if (e.event === "Verify") {
+      const tried = [...map.values()].filter(n => !n.lead && n.phase === "execute" && n.work === e.work && n.step === e.step);
+      if (tried.length) tried.reduce((a, b) => b.begun >= a.begun ? b : a).verify = e;
+      continue;
+    }
     const lead = leadOf(e);
     let node = lead;
     if (e.parent_id) {
       node = map.get(e.id);
-      if (!node) map.set(e.id, node = { id:e.id, session:e.session, role:e.role, phase:e.phase, tool:e.tool, start:e.ts - (e.duration_ms ?? 0), end:null, since:null, worked:null, rounds:[], tokens:null, note:"" });
+      if (!node) map.set(e.id, node = { id:e.id, session:e.session, role:e.role, phase:e.phase, tool:e.tool, start:e.ts - (e.duration_ms ?? 0), begun:e.ts - (e.duration_ms ?? 0), end:null, since:null, worked:null, rounds:[], tokens:null, note:"", work:null, step:null, verify:null });
       if (e.event === "SubagentStart") {
         if (!node.rounds.some(r => r.end == null)) node.rounds.push({ start:e.ts, end:null });
-        Object.assign(node, { status:"running", since:e.ts, end:null });
+        Object.assign(node, { status:"running", since:e.ts, end:null, begun:e.ts, verify:null });
       }
       if (e.event === "SubagentStop") { close(node, e.ts, e.duration_ms); node.status = e.status; }
     } else if (e.event === "SessionStart") {
@@ -187,7 +201,7 @@ function collect(events) {
         }
       }
     }
-    for (const key of ["model", "task"]) node[key] = e[key] ?? node[key] ?? null;
+    for (const key of ["model", "task", "work", "step"]) node[key] = e[key] ?? node[key] ?? null;
     if (e.tokens && !(node.tokens && sum(node.tokens) > sum(e.tokens))) node.tokens = e.tokens;
     if (e.note) node.note = e.note;
   }
@@ -302,6 +316,15 @@ function facts(cls, pairs) {
   return el("dl", cls, ...pairs.flatMap(([k, v, c]) => [el("dt", c, k), el("dd", c, v)]));
 }
 
+function verifyDetail(n) {
+  if (n.lead || n.phase !== "execute") return [];
+  const v = n.verify, head = el("h3", "", "검증");
+  if (!v) return [head, el("p", "muted", n.status === "running" ? "작업이 끝난 뒤 검증합니다." : "아직 검증 결과가 없습니다.")];
+  return [head, facts("", [["결과", CHECK[checkOf(n)][1]], ["시각", stamp(v.ts)],
+    ...(v.commands ?? []).map((c, i) => [`명령 ${i + 1}`, el("div", "", el("div", "command", c.command), el("div", "muted", `${c.code == null ? "시간 초과" : `종료 코드 ${c.code}`} · ${took(c.ms)}`))]),
+    ["범위 밖 파일", v.outside?.length ? el("div", "", ...v.outside.map(f => el("div", "", f))) : "없음"]])];
+}
+
 function drawInspector() {
   const panel = $("inspector"), n = nodes.find(x => x.id === selected && (session === "*" || x.session === session));
   if (!n) { panel.replaceChildren(el("p", "muted", "노드를 클릭하면 모델, 시각, 토큰 내역, 마지막 보고 전문이 여기에 표시됩니다.")); return; }
@@ -311,6 +334,7 @@ function drawInspector() {
   panel.replaceChildren(
     el("div", "line", el("div", "role", el("b", "", n.tag), el("span", "", n.role)), badge(n.status)),
     el("h2", "", n.title), chips(n),
+    ...verifyDetail(n),
     el("h3", "", "실행 정보"),
     facts("", [["역할", `${n.role} (${PHASE[n.phase] ?? n.phase})`], ["모델", n.model ?? "미상"], ["시작", stamp(n.start)], ["종료", n.end ? stamp(n.end) : "진행 중"], ["소요", time], ["ID", n.id], ...(n.lead ? [] : [["팀장 세션", n.session]])]),
     el("h3", "", "토큰 사용량"),
@@ -342,9 +366,9 @@ function drawHistory(runs) {
   const box = $("history").firstElementChild;
   if (!runs.length) { box.replaceChildren(el("p", "muted", "팀장이 일을 맡기면 여기에 표시됩니다.")); return; }
   const count = (n, key) => el("td", "num", n.tokens ? short(key(n.tokens)) : "—");
-  const head = el("tr", "", ...["상태", "에이전트", "작업", "도구 · 모델", "시작"].map(h => el("th", "", h)), ...["소요", "in", "out", "cache"].map(h => el("th", "num", h)), el("th", "", "마지막 보고"));
+  const head = el("tr", "", ...["상태", "검증", "에이전트", "작업", "도구 · 모델", "시작"].map(h => el("th", "", h)), ...["소요", "in", "out", "cache"].map(h => el("th", "num", h)), el("th", "", "마지막 보고"));
   box.replaceChildren(el("table", "", head, ...runs.slice(-50).reverse().map(r => el("tr", "",
-    el("td", "", badge(r.status)), el("td", "", r.role), el("td", "wrap", r.title), el("td", "", `${r.tool} · ${r.model ?? "미상"}`), el("td", "", stamp(r.start)), el("td", "num", span(spent(r))),
+    el("td", "", badge(r.status)), el("td", "", checkChip(r) ?? "—"), el("td", "", r.role), el("td", "wrap", r.title), el("td", "", `${r.tool} · ${r.model ?? "미상"}`), el("td", "", stamp(r.start)), el("td", "num", span(spent(r))),
     count(r, t => t.input_tokens), count(r, t => t.output_tokens), count(r, cache), el("td", "wrap", el("div", "clip", r.note))))));
 }
 

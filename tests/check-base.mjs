@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+const [script, dir] = process.argv.slice(2);
+fs.rmSync(dir, { recursive: true, force: true });
+const rt = path.join(dir, "rt"), tr = path.join(dir, "tr"), sub = path.join(tr, "S1", "subagents");
+fs.mkdirSync(sub, { recursive: true });
+const lead = path.join(tr, "S1.jsonl");
+const usage = (id, n) => ({ type: "assistant", timestamp: "2026-01-01T00:00:00Z", message: { id, model: "claude-x", usage: { input_tokens: n, output_tokens: n * 2, cache_read_input_tokens: n * 3, cache_creation_input_tokens: n * 4 }, content: [{ type: "text", text: `보고 ${id}` }] } });
+const put = (f, rows, tail = "") => fs.writeFileSync(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n" + tail);
+put(lead, [{ type: "ai-title", aiTitle: "제목" }, usage("a", 1), usage("a", 1), usage("b", 10)], '{"broken');
+const hook = (event, extra) => execFileSync("node", [script, "claude", rt], { input: JSON.stringify({ hook_event_name: event, session_id: "S1", transcript_path: lead, ...extra }) });
+const log = () => fs.readFileSync(path.join(rt, "events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+const last = (id, ev) => log().findLast(e => e.id === id && e.event === ev);
+
+hook("SessionStart", {});
+for (const [t, d] of [["t1", "작업 하나"], ["t2", "작업 둘"]]) hook("PreToolUse", { tool_name: "Agent", tool_use_id: t, tool_input: { description: d, subagent_type: "executor" } });
+put(path.join(sub, "agent-w1.jsonl"), [usage("m1", 5), usage("m1", 5), usage("m2", 7)]);
+fs.writeFileSync(path.join(sub, "agent-w1.meta.json"), JSON.stringify({ toolUseId: "t2", description: "작업 둘" }));
+hook("SubagentStart", { agent_id: "w1", agent_type: "executor" });
+hook("SubagentStart", { agent_id: "w2", agent_type: "executor" });
+hook("SubagentStop", { agent_id: "w1", agent_type: "executor", agent_transcript_path: path.join(sub, "agent-w1.jsonl"), last_assistant_message: "가".repeat(900) });
+hook("SubagentStop", { agent_id: "w2", agent_type: "executor", agent_transcript_path: path.join(sub, "none.jsonl"), last_assistant_message: "step: 1\nresult: fail" });
+const w1 = last("w1", "SubagentStop"), w2 = last("w2", "SubagentStop");
+assert.deepEqual([w1.task, w1.model, w1.phase, w1.parent_id, w1.tool, w1.status], ["작업 둘", "sonnet", "execute", "S1", "claude", "done"]);
+assert.deepEqual(w1.tokens, { input_tokens: 12, output_tokens: 24, cache_read_input_tokens: 36, cache_creation_input_tokens: 48 });
+assert.ok(w1.duration_ms > 0 && w1.note.length === 900);
+assert.deepEqual([w2.task, w2.tokens, w2.status], ["작업 하나", null, "fail"]);
+assert.equal(last("S1", "LeadUsage").tokens.input_tokens, 11);
+
+fs.writeFileSync(path.join(sub, "agent-w3.jsonl"), "\u0000not json\n[1]\nnull\n");
+hook("SubagentStart", { agent_id: "w3", agent_type: "reviewer" });
+hook("SubagentStop", { agent_id: "w3", agent_type: "reviewer", agent_transcript_path: path.join(sub, "agent-w3.jsonl") });
+assert.deepEqual([last("w3", "SubagentStop").tokens, last("w3", "SubagentStop").phase, last("w3", "SubagentStop").task], [null, "review", null]);
+hook("SessionStart", { session_id: "S2", transcript_path: undefined, model: "claude-y" });
+hook("SessionEnd", { session_id: "S2", transcript_path: undefined });
+assert.deepEqual([last("S2", "SessionEnd").tokens, last("S2", "SessionEnd").status], [null, "done"]);
+
+const before = log().length;
+await Promise.all(Array.from({ length: 12 }, (_, i) => new Promise((ok, no) => {
+  const p = spawn("node", [script, "claude", rt], { stdio: ["pipe", "ignore", "inherit"] });
+  p.on("exit", c => c ? no(new Error(`exit ${c}`)) : ok());
+  p.stdin.end(JSON.stringify({ hook_event_name: "SubagentStart", session_id: "S1", transcript_path: lead, agent_id: `p${i}`, agent_type: "executor" }));
+})));
+assert.equal(log().length, before + 12);
+hook("SessionEnd", {});
+const window = {}; new Function("window", fs.readFileSync(path.join(rt, "status-data.js"), "utf8"))(window);
+assert.equal(window.AGENT_META.totals.input_tokens, 11 + 12);
+assert.ok(window.AGENT_EVENTS.every(e => e.role && e.event !== "PreToolUse"));
+assert.deepEqual(fs.readdirSync(rt).filter(f => f.endsWith(".tmp")), []);
+console.log("HOOKS_OK", log().length, "events");
