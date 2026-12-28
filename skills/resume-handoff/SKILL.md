@@ -1,0 +1,10 @@
+---
+name: resume-handoff
+description: 한도 소진이나 오류로 중단된 이전 세션을 다른 CLI 또는 새 세션에서 안전하게 인계받아 이어갑니다.
+disable-model-invocation: true
+---
+
+직전 작업이 중단되어 인계받았다. 코드를 수정하기 전에 아래 순서대로 상태부터 파악해 줘.
+1. `SPEC.md`, `HANDOFF.md`, `git status`, `git diff --stat`을 대조한다.
+2. 완료된 스텝, 진행 중 멈춘 지점, 아직 손대지 않은 스텝을 5줄 이내로 요약한다.
+3. 내가 확인(OK)하면 미완료 지점부터 이어서 실행한다.
