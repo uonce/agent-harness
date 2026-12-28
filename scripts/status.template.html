@@ -218,12 +218,15 @@ function arrange(list) {
     workers.forEach((n, i) => put(n, 1, top + i * (NODE.h + NODE.gap)));
     put(lead, 0, top + (column - NODE.h) / 2);
     workers.forEach((n, i) => edges.push({ from:lead, to:n, text:`위임 ${i + 1}` }));
+    const lanes = workers.length ? Array.from({ length:workers.length + 1 }, (_, i) => ({ y:top + i * (NODE.h + NODE.gap) - NODE.gap / 2, used:0 })) : [];
     for (const n of reviews) {
       const sources = workers.filter(w => linked.get(n).has(w));
       const ys = (sources.length ? sources : [lead]).map(s => at.get(s));
       const y = Math.max(next, ys.reduce((a, b) => a + b, 0) / ys.length);
       put(n, 2, y);
-      for (const s of sources.length ? sources : [lead]) edges.push({ from:s, to:n, text:"검토" });
+      const lane = sources.length ? undefined : lanes.toSorted((a, b) => a.used - b.used || Math.abs(a.y - y - NODE.h / 2) - Math.abs(b.y - y - NODE.h / 2))[0];
+      if (lane) lane.used++;
+      for (const s of sources.length ? sources : [lead]) edges.push({ from:s, to:n, text:"검토", lane:lane?.y });
       next = y + NODE.h + NODE.gap; bottom = Math.max(bottom, y + NODE.h);
     }
     groups.push({ y:top, text:`세션 ${lead.id.slice(0, 8)} · ${stamp(lead.start)}` });
@@ -272,13 +275,16 @@ function drawFlow() {
   const plan = arrange(shown), lines = svg("svg", { width:1, height:1 }), world = $("world");
   const focus = world.contains(document.activeElement) ? document.activeElement.dataset.id : null;
   const spots = new Map(plan.boxes.map(b => [b.n, b])), labels = [];
-  for (const { from, to, text } of plan.edges) {
+  const curve = (x1, y1, x2, y2) => { const bend = (x2 - x1) / 2; return `C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`; };
+  for (const { from, to, text, lane } of plan.edges) {
     const a = spots.get(from), b = spots.get(to);
-    const x1 = a.x + NODE.w, y1 = a.y + NODE.h / 2, x2 = b.x, y2 = b.y + NODE.h / 2, bend = (x2 - x1) / 2;
-    lines.append(svg("path", { class:`edge ${to.status}`, d:`M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}` }),
+    const x1 = a.x + NODE.w, y1 = a.y + NODE.h / 2, x2 = b.x, y2 = b.y + NODE.h / 2;
+    const left = NODE.step, right = left + NODE.w;
+    const route = lane == null ? curve(x1, y1, x2, y2) : `${curve(x1, y1, left, lane)} H${right} ${curve(right, lane, x2, y2)}`;
+    lines.append(svg("path", { class:`edge ${to.status}`, d:`M${x1} ${y1} ${route}` }),
       svg("circle", { class:"port", cx:x1, cy:y1, r:4 }), svg("circle", { class:"port", cx:x2, cy:y2, r:4 }));
     const label = el("span", `label ${to.status}`, text);
-    label.style.left = `${(x1 + x2) / 2}px`; label.style.top = `${(y1 + y2) / 2}px`;
+    label.style.left = `${((lane == null ? x1 : right) + x2) / 2}px`; label.style.top = `${((lane ?? y1) + y2) / 2}px`;
     labels.push(label);
   }
   const heads = ["01 · LEAD", "02 · WORKERS", "03 · REVIEW"].map((text, i) => {
