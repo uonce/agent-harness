@@ -25,8 +25,7 @@
             "args": [
               "${CLAUDE_PROJECT_DIR}/scripts/agent-status.mjs"
             ],
-            "async": true,
-            "timeout": 15
+            "timeout": 5
           }
         ]
       }
