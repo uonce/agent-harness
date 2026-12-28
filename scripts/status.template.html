@@ -131,14 +131,14 @@ const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (c
 const svg = (tag, attrs) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
 const clock = t => new Date(t).toLocaleTimeString("ko-KR", { hour12:false });
 const stamp = t => new Date(t).toLocaleString("ko-KR", { hour12:false });
-const span = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s/60)}분 ${s%60}초` : `${Math.floor(s/3600)}시간 ${Math.floor(s%3600/60)}분`; };
+const span = ms => { if (ms == null) return "—"; const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s/60)}분 ${s%60}초` : `${Math.floor(s/3600)}시간 ${Math.floor(s%3600/60)}분`; };
 const short = n => n < 1000 ? `${n}` : n < 999950 ? `${(n/1000).toFixed(1)}k` : `${(n/1e6).toFixed(2)}M`;
 const cache = t => t.cache_read_input_tokens + t.cache_creation_input_tokens;
 const sum = t => t.input_tokens + t.output_tokens + cache(t);
 const brief = t => `in ${short(t.input_tokens)} / out ${short(t.output_tokens)} / cache ${short(cache(t))}`;
 const badge = s => el("span", `state ${s}`, el("span", "icon", LABEL[s][0]), LABEL[s][1]);
 const chips = n => el("div", "chips", el("span", `chip tool ${n.tool}`, n.tool), el("span", "chip", n.model ?? "모델 미상"));
-const spent = n => n.lead ? (n.end ?? Date.now()) - n.start : n.worked + (n.status === "running" ? Date.now() - n.since : 0);
+const spent = n => n.since != null ? (n.worked ?? 0) + Date.now() - n.since : n.worked;
 
 let nodes = [], selected = null, session = null, picked = false, tab = "flow", drawn = "", fitted = null, ticks = [];
 const view = { x:0, y:0, k:1 };
@@ -146,29 +146,49 @@ const view = { x:0, y:0, k:1 };
 function collect(events) {
   const map = new Map();
   const leadOf = e => {
-    if (!map.has(e.session)) map.set(e.session, { id:e.session, session:e.session, lead:true, role:"lead", phase:"plan", tool:e.tool, model:null, task:null, start:e.ts, end:null, status:"running", tokens:null, note:"" });
+    if (!map.has(e.session)) map.set(e.session, { id:e.session, session:e.session, lead:true, role:"lead", phase:"plan", tool:e.tool, model:null, task:null, start:e.ts, end:null, since:null, worked:null, status:"running", tokens:null, note:"" });
     return map.get(e.session);
+  };
+  const finish = (n, ts, ms) => {
+    const d = ms ?? (n.since != null ? ts - n.since : null);
+    if (d != null) n.worked = (n.worked ?? 0) + d;
+    Object.assign(n, { since:null, end:ts });
+  };
+  const close = (n, ts, ms) => {
+    if (n.end != null) return;
+    const open = n.rounds.find(r => r.end == null);
+    if (open) open.end = ts; else n.rounds.push({ start:ts - (ms ?? 0), end:ts });
+    finish(n, ts, ms);
   };
   for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
     const lead = leadOf(e);
     let node = lead;
     if (e.parent_id) {
       node = map.get(e.id);
-      if (!node) map.set(e.id, node = { id:e.id, session:e.session, role:e.role, phase:e.phase, tool:e.tool, start:e.ts - (e.duration_ms ?? 0), since:e.ts, worked:0, tokens:null, note:"" });
-      if (e.event === "SubagentStart") Object.assign(node, { status:"running", since:e.ts, end:null });
-      if (e.event === "SubagentStop") Object.assign(node, { status:e.status, end:e.ts, worked:node.worked + (e.duration_ms ?? 0) });
+      if (!node) map.set(e.id, node = { id:e.id, session:e.session, role:e.role, phase:e.phase, tool:e.tool, start:e.ts - (e.duration_ms ?? 0), end:null, since:null, worked:null, rounds:[], tokens:null, note:"" });
+      if (e.event === "SubagentStart") {
+        if (!node.rounds.some(r => r.end == null)) node.rounds.push({ start:e.ts, end:null });
+        Object.assign(node, { status:"running", since:e.ts, end:null });
+      }
+      if (e.event === "SubagentStop") { close(node, e.ts, e.duration_ms); node.status = e.status; }
     } else if (e.event === "SessionStart") {
-      Object.assign(lead, { status:"running", end:null });
+      Object.assign(lead, { status:"running", end:null, since:lead.since ?? e.ts });
     } else {
-      if (e.duration_ms != null) lead.start = Math.min(lead.start, e.ts - e.duration_ms);
+      if (e.duration_ms != null) {
+        lead.start = Math.min(lead.start, e.ts - e.duration_ms);
+        if (lead.status === "running") lead.since = Math.min(lead.since ?? Infinity, e.ts - e.duration_ms);
+      }
       if (e.event === "SessionEnd") {
-        Object.assign(lead, { status:"done", end:e.ts });
+        if (lead.status === "running") finish(lead, e.ts, e.duration_ms);
+        lead.status = "done";
         for (const n of map.values()) if (!n.lead && n.session === e.session && n.status === "running") {
-          Object.assign(n, { status:"stopped", end:e.ts, worked:n.worked + e.ts - n.since, note:n.note || "세션이 먼저 종료됨" });
+          close(n, e.ts);
+          Object.assign(n, { status:"stopped", note:n.note || "세션이 먼저 종료됨" });
         }
       }
     }
-    for (const key of ["model", "task", "tokens"]) node[key] = e[key] ?? node[key] ?? null;
+    for (const key of ["model", "task"]) node[key] = e[key] ?? node[key] ?? null;
+    if (e.tokens && !(node.tokens && sum(node.tokens) > sum(e.tokens))) node.tokens = e.tokens;
     if (e.note) node.note = e.note;
   }
   const list = [...map.values()].sort((a, b) => a.start - b.start), count = {};
@@ -188,17 +208,23 @@ function arrange(list) {
     const workers = mine.filter(n => n.phase !== "review"), reviews = mine.filter(n => n.phase === "review");
     const at = new Map(), put = (n, col, y) => { at.set(n, y); boxes.push({ n, x:col * NODE.step, y }); };
     const column = Math.max(1, workers.length) * (NODE.h + NODE.gap) - NODE.gap;
-    let bottom = top + column, next = top, since = -Infinity;
+    let bottom = top + column, next = top, previous = -Infinity, opened = -Infinity, closed = -Infinity;
+    const linked = new Map(reviews.map(n => [n, new Set()]));
+    for (const r of reviews.flatMap(n => n.rounds.map(round => ({ n, ...round }))).sort((a, b) => a.start - b.start)) {
+      if (r.start >= closed) { previous = opened; opened = r.start; }
+      closed = Math.max(closed, r.end ?? Infinity);
+      for (const w of workers) if (w.rounds.some(x => x.end != null && x.end <= opened && x.end > previous)) linked.get(r.n).add(w);
+    }
     workers.forEach((n, i) => put(n, 1, top + i * (NODE.h + NODE.gap)));
     put(lead, 0, top + (column - NODE.h) / 2);
     workers.forEach((n, i) => edges.push({ from:lead, to:n, text:`위임 ${i + 1}` }));
     for (const n of reviews) {
-      const sources = workers.filter(w => w.end != null && w.end <= n.start && w.end > since);
+      const sources = workers.filter(w => linked.get(n).has(w));
       const ys = (sources.length ? sources : [lead]).map(s => at.get(s));
       const y = Math.max(next, ys.reduce((a, b) => a + b, 0) / ys.length);
       put(n, 2, y);
       for (const s of sources.length ? sources : [lead]) edges.push({ from:s, to:n, text:"검토" });
-      next = y + NODE.h + NODE.gap; bottom = Math.max(bottom, y + NODE.h); since = n.start;
+      next = y + NODE.h + NODE.gap; bottom = Math.max(bottom, y + NODE.h);
     }
     groups.push({ y:top, text:`세션 ${lead.id.slice(0, 8)} · ${stamp(lead.start)}` });
     top = bottom + 88;
@@ -299,7 +325,7 @@ function drawTimeline(runs) {
     const bar = el("div", `bar ${r.status}`), end = r.end ?? now;
     bar.style.left = `min(${(r.start - from) / (to - from) * 100}%, calc(100% - 4px))`;
     bar.style.width = `${(end - r.start) / (to - from) * 100}%`;
-    const row = el("div", "row", el("span", r.status, el("span", "icon", LABEL[r.status][0]), r.role), el("div", "track", bar), el("span", "num muted", span(spent(r))));
+    const row = el("div", "row", el("span", r.status, el("span", "icon", LABEL[r.status][0]), r.role), el("div", "track", spent(r) == null ? null : bar), el("span", "num muted", span(spent(r))));
     row.title = `${r.title}\n${r.role} (${r.tool}) · ${LABEL[r.status][1]}\n${clock(r.start)} ~ ${r.end ? clock(r.end) : "진행 중"} · ${span(spent(r))}`;
     return row;
   });
