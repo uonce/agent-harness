@@ -5,112 +5,371 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>에이전트 현황판</title>
 <style>
-:root { color-scheme: light; --page:#f5f5f5; --surface:#fff; --text:#191919; --muted:#666; --line:#e2e2e2; --running:#257de0; --done:#0aac23; --fail:#dc3c3d; --stopped:#8a8a8a; }
-@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#101010; --surface:#191919; --text:#efefef; --muted:#9c9c9c; --line:#333; --running:#338ced; } }
-* { box-sizing: border-box; }
-body { margin:0; padding:24px; background:var(--page); color:var(--text); font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif; }
-main { max-width:1100px; margin:auto; display:grid; gap:16px; }
-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px; }
-h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+:root { color-scheme:light; --page:#f6f7f9; --surface:#fff; --text:#191919; --muted:#5f6368; --line:#e0e3e8; --dot:#cdd2da; --edge:#a9b0bb;
+  --running:#257de0; --done:#0aac23; --fail:#dc3c3d; --stopped:#8a8a8a; --claude:#f47230; --codex:#00b894; --gemini:#6a4ce2; --other:#8a8a8a; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--page); color:var(--text); font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif; }
+button, select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+:focus-visible { outline:2px solid var(--running); outline-offset:2px; }
 .muted { color:var(--muted); }
-section { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:16px; overflow-x:auto; }
-.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; padding:0; background:none; border:0; }
-.tile { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
-.tile strong { display:block; font-size:28px; line-height:1.2; }
+.num { font-variant-numeric:tabular-nums; }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; padding:12px 20px; background:var(--surface); border-bottom:1px solid var(--line); }
+h1 { font-size:18px; margin:0; }
+#totals { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+#totals strong { font-size:22px; line-height:1.2; }
+#counts { display:flex; flex-wrap:wrap; gap:4px 14px; }
+#updated { margin-left:auto; }
+nav { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 20px; background:var(--surface); border-bottom:1px solid var(--line); }
+[role=tab] { padding:4px 14px; border:1px solid transparent; border-radius:999px; background:none; }
+[role=tab][aria-selected=true] { background:#eaf2fd; border-color:#b6d5f8; font-weight:600; }
+nav label { margin-left:auto; display:flex; align-items:center; gap:8px; min-width:0; }
+nav select { max-width:340px; min-width:0; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--surface); }
 .icon { display:inline-block; width:1.3em; font-weight:700; }
 .running .icon { color:var(--running); } .done .icon { color:var(--done); } .fail .icon { color:var(--fail); } .stopped .icon { color:var(--stopped); }
-.row { display:grid; grid-template-columns:130px minmax(200px,1fr) 70px; gap:12px; align-items:center; height:28px; }
+.state { white-space:nowrap; }
+
+#flow { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 360px; }
+#canvas { position:relative; overflow:hidden; cursor:grab; touch-action:none; background-color:#fafbfc; background-image:radial-gradient(var(--dot) 1.2px, transparent 1.3px); }
+#canvas.panning { cursor:grabbing; user-select:none; }
+#world { position:absolute; left:0; top:0; transform-origin:0 0; }
+#world svg { position:absolute; left:0; top:0; overflow:visible; pointer-events:none; }
+.edge { fill:none; stroke:var(--edge); stroke-width:2; }
+.edge.fail { stroke:var(--fail); }
+.edge.running { stroke:var(--running); stroke-dasharray:8 6; animation:flow .7s linear infinite; }
+.port { fill:var(--surface); stroke:var(--edge); stroke-width:2; }
+@keyframes flow { to { stroke-dashoffset:-14; } }
+@media (prefers-reduced-motion:reduce) { .edge.running { animation:none; } }
+.column { position:absolute; font-size:13px; font-weight:700; letter-spacing:.06em; color:var(--muted); white-space:nowrap; }
+.group { position:absolute; font-size:12px; color:var(--muted); white-space:nowrap; }
+.label { position:absolute; transform:translate(-50%,-50%); padding:1px 9px; border:1px solid var(--line); border-radius:999px; background:var(--surface); font-size:12px; color:var(--muted); white-space:nowrap; pointer-events:none; }
+.label.running { border-color:var(--running); color:var(--text); }
+.node { position:absolute; width:272px; height:164px; display:flex; flex-direction:column; gap:7px; padding:15px 14px 10px; text-align:left; background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:0 1px 3px rgb(20 30 50 / .08); overflow:hidden; }
+.node::before { content:""; position:absolute; inset:0 0 auto; height:5px; background:var(--stopped); }
+.node.running::before { background:var(--running); } .node.done::before { background:var(--done); } .node.fail::before { background:var(--fail); }
+.node:hover { border-color:var(--edge); box-shadow:0 4px 12px rgb(20 30 50 / .12); }
+.node[aria-pressed=true] { border-color:var(--running); box-shadow:0 0 0 2px var(--running); }
+.line { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.role { display:flex; align-items:center; gap:7px; min-width:0; font-size:13px; }
+.role span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.role b { padding:0 7px; border-radius:6px; background:#eceff3; font-size:12px; line-height:20px; }
+.node .state { font-size:12px; }
+.title { max-height:2.7em; margin-bottom:auto; font-weight:600; line-height:1.35; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
+.chips { display:flex; gap:6px; min-width:0; }
+.chip { display:inline-flex; align-items:center; gap:5px; padding:0 8px; border:1px solid var(--line); border-radius:999px; font-size:12px; line-height:20px; white-space:nowrap; }
+.chip.tool { --hue:var(--other); border-color:var(--hue); background:color-mix(in srgb, var(--hue) 10%, white); }
+.chip.tool::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--hue); }
+.chip.claude { --hue:var(--claude); } .chip.codex { --hue:var(--codex); } .chip.gemini { --hue:var(--gemini); }
+.foot { font-size:12px; color:var(--muted); white-space:nowrap; }
+#zoom { position:absolute; right:16px; bottom:16px; display:flex; background:var(--surface); border:1px solid var(--line); border-radius:8px; overflow:hidden; box-shadow:0 1px 3px rgb(20 30 50 / .1); }
+#zoom button { min-width:36px; height:34px; padding:0 10px; border:0; border-right:1px solid var(--line); background:none; }
+#zoom button:last-child { border:0; } #zoom button:hover { background:var(--page); }
+#hint { position:absolute; left:16px; bottom:16px; padding:2px 8px; border-radius:6px; background:rgb(255 255 255 / .85); font-size:12px; color:var(--muted); pointer-events:none; }
+#blank { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; }
+#inspector { overflow-y:auto; padding:20px; background:var(--surface); border-left:1px solid var(--line); }
+#inspector h2 { font-size:16px; line-height:1.4; margin:10px 0 12px; overflow-wrap:anywhere; }
+#inspector h3 { font-size:13px; margin:20px 0 6px; }
+dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 16px; margin:0; }
+dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+dl.sums { column-gap:0; }
+dl.sums dd { text-align:right; font-variant-numeric:tabular-nums; }
+dl.sums .sum { padding-top:5px; border-top:1px solid var(--line); font-weight:600; }
+.report { margin:0; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--page); font:13px/1.6 "Segoe UI","Malgun Gothic",sans-serif; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.sheet { flex:1; min-height:0; overflow:auto; padding:20px; }
+.sheet > div { max-width:1200px; margin:auto; padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:8px; overflow-x:auto; }
+.row { display:grid; grid-template-columns:130px minmax(200px,1fr) 80px; gap:12px; align-items:center; height:28px; }
 .track { position:relative; height:100%; border-left:1px solid var(--line); }
 .bar { position:absolute; top:7px; height:14px; min-width:4px; border-radius:4px; }
 .bar.running { background:var(--running); } .bar.done { background:var(--done); } .bar.fail { background:var(--fail); } .bar.stopped { background:var(--stopped); }
 .axis { display:flex; justify-content:space-between; }
-.num { text-align:right; font-variant-numeric:tabular-nums; }
+.row > .num, td.num, th.num { text-align:right; }
 table { width:100%; border-collapse:collapse; }
-th,td { text-align:left; padding:8px; border-top:1px solid var(--line); vertical-align:top; }
-th { border-top:0; color:var(--muted); font-weight:500; }
-td:not(:last-child) { white-space:nowrap; } td:last-child { min-width:240px; overflow-wrap:anywhere; }
+th, td { text-align:left; padding:8px; border-top:1px solid var(--line); vertical-align:top; }
+th { border-top:0; color:var(--muted); font-weight:500; white-space:nowrap; }
+td { white-space:nowrap; } td.wrap { white-space:normal; min-width:160px; overflow-wrap:anywhere; }
+td.wrap:last-child { min-width:260px; }
+.clip { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+@media (max-width:900px) { #flow { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 42%; } #inspector { border-left:0; border-top:1px solid var(--line); } #updated { margin-left:0; } }
 </style>
 </head>
 <body>
-<main>
-  <header><h1>에이전트 현황판</h1><span class="muted" id="updated"></span></header>
-  <section class="tiles" id="tiles" aria-label="상태 요약"></section>
-  <section><h2>타임라인</h2><div id="timeline"></div></section>
-  <section><h2>작업 내역</h2><div id="history"></div></section>
-</main>
+<header>
+  <h1>에이전트 현황판</h1>
+  <div id="totals" title="기록된 모든 세션의 팀장·워커 토큰 합계. 진행 중인 세션은 마지막 집계 시점 기준입니다."></div>
+  <div id="counts" aria-label="워커 상태 요약"></div>
+  <span class="muted" id="updated"></span>
+</header>
+<nav>
+  <div role="tablist" aria-label="보기 전환">
+    <button role="tab" id="tab-flow" aria-controls="flow">워크플로우</button>
+    <button role="tab" id="tab-timeline" aria-controls="timeline">타임라인</button>
+    <button role="tab" id="tab-history" aria-controls="history">표</button>
+  </div>
+  <label id="picker"><span class="muted">세션</span><select id="session"></select></label>
+</nav>
+<div id="flow" role="tabpanel" aria-labelledby="tab-flow">
+  <div id="canvas">
+    <div id="world"></div>
+    <div id="blank" class="muted" hidden>팀장이 일을 맡기면 여기에 표시됩니다.</div>
+    <div id="hint">드래그로 이동 · 휠로 확대/축소 · 리뷰 연결은 시작 순서로 추정</div>
+    <div id="zoom"><button id="zoom-out" aria-label="축소">−</button><button id="zoom-fit" aria-label="화면에 맞춤" class="num">100%</button><button id="zoom-in" aria-label="확대">+</button></div>
+  </div>
+  <aside id="inspector" aria-label="노드 상세"></aside>
+</div>
+<div id="timeline" class="sheet" role="tabpanel" aria-labelledby="tab-timeline" hidden><div></div></div>
+<div id="history" class="sheet" role="tabpanel" aria-labelledby="tab-history" hidden><div></div></div>
 <script>
 const LABEL = { running:["●","작업 중"], done:["✓","완료"], fail:["✕","실패 보고"], stopped:["■","중단"] };
+const PHASE = { plan:"계획", execute:"실행", review:"리뷰", analyze:"분석" };
+const TABS = ["flow", "timeline", "history"];
+const TOKENS = [["input_tokens","입력"], ["output_tokens","출력"], ["cache_read_input_tokens","캐시 읽기"], ["cache_creation_input_tokens","캐시 쓰기"]];
+const NODE = { w:272, h:164, gap:28, step:408 };
 const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids.filter(k => k != null)); return n; };
+const svg = (tag, attrs) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
 const clock = t => new Date(t).toLocaleTimeString("ko-KR", { hour12:false });
+const stamp = t => new Date(t).toLocaleString("ko-KR", { hour12:false });
 const span = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s/60)}분 ${s%60}초` : `${Math.floor(s/3600)}시간 ${Math.floor(s%3600/60)}분`; };
-const badge = s => { const n = el("span", s); n.append(el("span", "icon", LABEL[s][0]), LABEL[s][1]); return n; };
+const short = n => n < 1000 ? `${n}` : n < 999950 ? `${(n/1000).toFixed(1)}k` : `${(n/1e6).toFixed(2)}M`;
+const cache = t => t.cache_read_input_tokens + t.cache_creation_input_tokens;
+const sum = t => t.input_tokens + t.output_tokens + cache(t);
+const brief = t => `in ${short(t.input_tokens)} / out ${short(t.output_tokens)} / cache ${short(cache(t))}`;
+const badge = s => el("span", `state ${s}`, el("span", "icon", LABEL[s][0]), LABEL[s][1]);
+const chips = n => el("div", "chips", el("span", `chip tool ${n.tool}`, n.tool), el("span", "chip", n.model ?? "모델 미상"));
+const spent = n => n.lead ? (n.end ?? Date.now()) - n.start : n.worked + (n.status === "running" ? Date.now() - n.since : 0);
+
+let nodes = [], selected = null, session = null, picked = false, tab = "flow", drawn = "", fitted = null, ticks = [];
+const view = { x:0, y:0, k:1 };
 
 function collect(events) {
-  const runs = [], open = new Map(), sessions = new Set();
+  const map = new Map();
+  const leadOf = e => {
+    if (!map.has(e.session)) map.set(e.session, { id:e.session, session:e.session, lead:true, role:"lead", phase:"plan", tool:e.tool, model:null, task:null, start:e.ts, end:null, status:"running", tokens:null, note:"" });
+    return map.get(e.session);
+  };
   for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
-    const key = `${e.source}/${e.session}/${e.id}`;
-    if (e.event === "SessionStart") sessions.add(e.session);
-    if (e.event === "SubagentStart") {
-      const run = { agent:e.agent || "agent", source:e.source, session:e.session, start:e.ts, end:null, status:"running", note:"" };
-      runs.push(run); open.set(key, run);
+    const lead = leadOf(e);
+    let node = lead;
+    if (e.parent_id) {
+      node = map.get(e.id);
+      if (!node) map.set(e.id, node = { id:e.id, session:e.session, role:e.role, phase:e.phase, tool:e.tool, start:e.ts - (e.duration_ms ?? 0), since:e.ts, worked:0, tokens:null, note:"" });
+      if (e.event === "SubagentStart") Object.assign(node, { status:"running", since:e.ts, end:null });
+      if (e.event === "SubagentStop") Object.assign(node, { status:e.status, end:e.ts, worked:node.worked + (e.duration_ms ?? 0) });
+    } else if (e.event === "SessionStart") {
+      Object.assign(lead, { status:"running", end:null });
+    } else {
+      if (e.duration_ms != null) lead.start = Math.min(lead.start, e.ts - e.duration_ms);
+      if (e.event === "SessionEnd") {
+        Object.assign(lead, { status:"done", end:e.ts });
+        for (const n of map.values()) if (!n.lead && n.session === e.session && n.status === "running") {
+          Object.assign(n, { status:"stopped", end:e.ts, worked:n.worked + e.ts - n.since, note:n.note || "세션이 먼저 종료됨" });
+        }
+      }
     }
-    if (e.event === "SubagentStop" && open.has(key)) {
-      Object.assign(open.get(key), { end:e.ts, status:e.status || "done", note:e.note }); open.delete(key);
-    }
-    if (e.event === "SessionEnd") {
-      sessions.delete(e.session);
-      for (const [k, run] of open) if (run.session === e.session) { run.end = e.ts; run.status = "stopped"; run.note = "세션이 먼저 종료됨"; open.delete(k); }
-    }
+    for (const key of ["model", "task", "tokens"]) node[key] = e[key] ?? node[key] ?? null;
+    if (e.note) node.note = e.note;
   }
-  return { runs, sessions:sessions.size };
+  const list = [...map.values()].sort((a, b) => a.start - b.start), count = {};
+  for (const n of list) {
+    const kind = n.lead ? "L" : n.phase === "review" ? "R" : "W", key = n.lead ? "L" : `${n.session}/${kind}`;
+    n.tag = `${kind}${count[key] = (count[key] ?? 0) + 1}`;
+    n.title = n.task ?? (n.lead ? `세션 ${n.id.slice(0, 8)}` : `${n.role} 작업`);
+  }
+  return list;
 }
 
-function render() {
-  const now = Date.now(), { runs, sessions } = collect(window.AGENT_EVENTS || []);
-  $("updated").textContent = `${clock(now)} 갱신 · 열린 세션 ${sessions}개`;
-  $("tiles").replaceChildren(...Object.keys(LABEL).map(s => {
-    const t = el("div", "tile"); t.append(badge(s), el("strong", "", runs.filter(r => r.status === s).length)); return t;
-  }));
-  if (!runs.length) {
-    $("timeline").replaceChildren(el("p", "muted", "아직 기록된 서브에이전트가 없습니다."));
-    $("history").replaceChildren(el("p", "muted", "팀장이 일을 맡기면 여기에 표시됩니다."));
-    return;
+function arrange(list) {
+  const boxes = [], edges = [], groups = [];
+  let top = 0;
+  for (const lead of list.filter(n => n.lead).reverse()) {
+    const mine = list.filter(n => !n.lead && n.session === lead.session);
+    const workers = mine.filter(n => n.phase !== "review"), reviews = mine.filter(n => n.phase === "review");
+    const at = new Map(), put = (n, col, y) => { at.set(n, y); boxes.push({ n, x:col * NODE.step, y }); };
+    const column = Math.max(1, workers.length) * (NODE.h + NODE.gap) - NODE.gap;
+    let bottom = top + column, next = top, since = -Infinity;
+    workers.forEach((n, i) => put(n, 1, top + i * (NODE.h + NODE.gap)));
+    put(lead, 0, top + (column - NODE.h) / 2);
+    workers.forEach((n, i) => edges.push({ from:lead, to:n, text:`위임 ${i + 1}` }));
+    for (const n of reviews) {
+      const sources = workers.filter(w => w.end != null && w.end <= n.start && w.end > since);
+      const ys = (sources.length ? sources : [lead]).map(s => at.get(s));
+      const y = Math.max(next, ys.reduce((a, b) => a + b, 0) / ys.length);
+      put(n, 2, y);
+      for (const s of sources.length ? sources : [lead]) edges.push({ from:s, to:n, text:"검토" });
+      next = y + NODE.h + NODE.gap; bottom = Math.max(bottom, y + NODE.h); since = n.start;
+    }
+    groups.push({ y:top, text:`세션 ${lead.id.slice(0, 8)} · ${stamp(lead.start)}` });
+    top = bottom + 88;
   }
-  const recent = runs.slice(-20), from = recent[0].start;
+  return { boxes, edges, groups, width:NODE.step * 2 + NODE.w, height:Math.max(0, top - 88) };
+}
+
+function place() {
+  $("world").style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+  $("canvas").style.backgroundSize = `${22 * view.k}px ${22 * view.k}px`;
+  $("canvas").style.backgroundPosition = `${view.x}px ${view.y}px`;
+  $("zoom-fit").textContent = `${Math.round(view.k * 100)}%`;
+}
+
+function zoom(factor, cx = $("canvas").clientWidth / 2, cy = $("canvas").clientHeight / 2) {
+  const k = Math.min(2, Math.max(.2, view.k * factor));
+  view.x = cx - (cx - view.x) * k / view.k; view.y = cy - (cy - view.y) * k / view.k; view.k = k;
+  place();
+}
+
+function fit(size) {
+  const { clientWidth:w, clientHeight:h } = $("canvas"), pad = 40, head = 64;
+  view.k = Math.min(1.1, Math.max(.2, Math.min((w - pad * 2) / size.width, (h - pad * 2 - head) / size.height)));
+  view.x = Math.max(pad, (w - size.width * view.k) / 2);
+  view.y = Math.max(pad + head * view.k, (h - size.height * view.k) / 2);
+  place();
+}
+
+function drawNode({ n, x, y }) {
+  const time = el("span", "num", span(spent(n)));
+  if (n.status === "running") ticks.push(() => { time.textContent = span(spent(n)); });
+  const card = el("button", `node ${n.status}`,
+    el("div", "line", el("div", "role", el("b", "", n.tag), el("span", "", n.role)), badge(n.status)),
+    el("div", "title", n.title), chips(n),
+    el("div", "line foot", time, el("span", "num", n.tokens ? brief(n.tokens) : n.status === "running" ? "토큰 집계 전" : "토큰 기록 없음")));
+  card.style.left = `${x}px`; card.style.top = `${y}px`; card.title = n.title;
+  card.dataset.id = n.id;
+  card.setAttribute("aria-pressed", n.id === selected);
+  card.onclick = () => { selected = n.id; draw(); };
+  return card;
+}
+
+function drawFlow() {
+  const shown = nodes.filter(n => session === "*" || n.session === session);
+  const plan = arrange(shown), lines = svg("svg", { width:1, height:1 }), world = $("world");
+  const focus = world.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const spots = new Map(plan.boxes.map(b => [b.n, b])), labels = [];
+  for (const { from, to, text } of plan.edges) {
+    const a = spots.get(from), b = spots.get(to);
+    const x1 = a.x + NODE.w, y1 = a.y + NODE.h / 2, x2 = b.x, y2 = b.y + NODE.h / 2, bend = (x2 - x1) / 2;
+    lines.append(svg("path", { class:`edge ${to.status}`, d:`M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}` }),
+      svg("circle", { class:"port", cx:x1, cy:y1, r:4 }), svg("circle", { class:"port", cx:x2, cy:y2, r:4 }));
+    const label = el("span", `label ${to.status}`, text);
+    label.style.left = `${(x1 + x2) / 2}px`; label.style.top = `${(y1 + y2) / 2}px`;
+    labels.push(label);
+  }
+  const heads = ["01 · LEAD", "02 · WORKERS", "03 · REVIEW"].map((text, i) => {
+    const h = el("div", "column", text); h.style.left = `${i * NODE.step}px`; h.style.top = "-60px"; return h;
+  });
+  const groups = plan.groups.map(g => { const t = el("div", "group", g.text); t.style.top = `${g.y - 30}px`; return t; });
+  world.replaceChildren(lines, ...(shown.length ? heads : []), ...groups, ...labels, ...plan.boxes.map(drawNode));
+  if (focus) world.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll:true });
+  $("blank").hidden = shown.length > 0;
+  $("zoom-fit").onclick = () => fit(plan);
+  if (shown.length && fitted !== session && $("canvas").clientWidth) { fitted = session; fit(plan); }
+}
+
+function facts(cls, pairs) {
+  return el("dl", cls, ...pairs.flatMap(([k, v, c]) => [el("dt", c, k), el("dd", c, v)]));
+}
+
+function drawInspector() {
+  const panel = $("inspector"), n = nodes.find(x => x.id === selected && (session === "*" || x.session === session));
+  if (!n) { panel.replaceChildren(el("p", "muted", "노드를 클릭하면 모델, 시각, 토큰 내역, 마지막 보고 전문이 여기에 표시됩니다.")); return; }
+  const keep = panel.dataset.id === n.id ? panel.scrollTop : 0;
+  const time = el("span", "", span(spent(n)));
+  if (n.status === "running") ticks.push(() => { time.textContent = span(spent(n)); });
+  panel.replaceChildren(
+    el("div", "line", el("div", "role", el("b", "", n.tag), el("span", "", n.role)), badge(n.status)),
+    el("h2", "", n.title), chips(n),
+    el("h3", "", "실행 정보"),
+    facts("", [["역할", `${n.role} (${PHASE[n.phase] ?? n.phase})`], ["모델", n.model ?? "미상"], ["시작", stamp(n.start)], ["종료", n.end ? stamp(n.end) : "진행 중"], ["소요", time], ["ID", n.id], ...(n.lead ? [] : [["팀장 세션", n.session]])]),
+    el("h3", "", "토큰 사용량"),
+    n.tokens ? facts("sums", [...TOKENS.map(([k, name]) => [name, n.tokens[k].toLocaleString()]), ["합계", sum(n.tokens).toLocaleString(), "sum"]])
+      : el("p", "muted", n.status === "running" ? "작업이 끝나면 집계됩니다." : "트랜스크립트를 읽을 수 없어 기록이 없습니다."),
+    n.lead && n.status === "running" && n.tokens ? el("p", "muted", "마지막 워커 종료 시점까지의 집계입니다.") : "",
+    el("h3", "", "마지막 보고"),
+    n.note ? el("pre", "report", n.note) : el("p", "muted", n.status === "running" ? "아직 보고가 없습니다." : "보고 내용이 없습니다."));
+  panel.dataset.id = n.id; panel.scrollTop = keep;
+}
+
+function drawTimeline(runs) {
+  const box = $("timeline").firstElementChild;
+  if (!runs.length) { box.replaceChildren(el("p", "muted", "아직 기록된 서브에이전트가 없습니다.")); return; }
+  const now = Date.now(), recent = runs.slice(-20), from = recent[0].start;
   const to = Math.max(from + 1000, ...recent.map(r => r.end ?? now));
-  const lines = recent.map(r => {
-    const row = el("div", "row"), track = el("div", "track"), bar = el("div", `bar ${r.status}`), end = r.end ?? now;
+  const rows = recent.map(r => {
+    const bar = el("div", `bar ${r.status}`), end = r.end ?? now;
     bar.style.left = `min(${(r.start - from) / (to - from) * 100}%, calc(100% - 4px))`;
     bar.style.width = `${(end - r.start) / (to - from) * 100}%`;
-    row.title = `${r.agent} (${r.source}) · ${LABEL[r.status][1]}\n${clock(r.start)} ~ ${r.end ? clock(r.end) : "진행 중"} · ${span(end - r.start)}`;
-    track.append(bar);
-    const name = el("span", r.status); name.append(el("span", "icon", LABEL[r.status][0]), r.agent);
-    row.append(name, track, el("span", "num muted", span(end - r.start)));
+    const row = el("div", "row", el("span", r.status, el("span", "icon", LABEL[r.status][0]), r.role), el("div", "track", bar), el("span", "num muted", span(spent(r))));
+    row.title = `${r.title}\n${r.role} (${r.tool}) · ${LABEL[r.status][1]}\n${clock(r.start)} ~ ${r.end ? clock(r.end) : "진행 중"} · ${span(spent(r))}`;
     return row;
   });
-  const axis = el("div", "row muted"), ticks = el("div", "axis");
-  ticks.append(el("span", "", clock(from)), el("span", "", clock(to)));
-  axis.append(el("span"), ticks, el("span"));
-  $("timeline").replaceChildren(...lines, axis);
+  box.replaceChildren(...rows, el("div", "row muted", el("span"), el("div", "axis", el("span", "", clock(from)), el("span", "", clock(to))), el("span")));
+}
 
-  const table = el("table"), head = el("tr");
-  ["상태", "에이전트", "실행 도구", "시작", "소요", "마지막 보고"].forEach(h => head.append(el("th", "", h)));
-  table.append(head);
-  for (const r of runs.slice(-50).reverse()) {
-    const tr = el("tr"), state = el("td"); state.append(badge(r.status));
-    tr.append(state, ...[r.agent, r.source, clock(r.start), span((r.end ?? now) - r.start), r.note].map(v => el("td", "", v)));
-    table.append(tr);
-  }
-  $("history").replaceChildren(table);
+function drawHistory(runs) {
+  const box = $("history").firstElementChild;
+  if (!runs.length) { box.replaceChildren(el("p", "muted", "팀장이 일을 맡기면 여기에 표시됩니다.")); return; }
+  const count = (n, key) => el("td", "num", n.tokens ? short(key(n.tokens)) : "—");
+  const head = el("tr", "", ...["상태", "에이전트", "작업", "도구 · 모델", "시작"].map(h => el("th", "", h)), ...["소요", "in", "out", "cache"].map(h => el("th", "num", h)), el("th", "", "마지막 보고"));
+  box.replaceChildren(el("table", "", head, ...runs.slice(-50).reverse().map(r => el("tr", "",
+    el("td", "", badge(r.status)), el("td", "", r.role), el("td", "wrap", r.title), el("td", "", `${r.tool} · ${r.model ?? "미상"}`), el("td", "", stamp(r.start)), el("td", "num", span(spent(r))),
+    count(r, t => t.input_tokens), count(r, t => t.output_tokens), count(r, cache), el("td", "wrap", el("div", "clip", r.note))))));
+}
+
+function drawPicker() {
+  const leads = nodes.filter(n => n.lead).reverse();
+  if (!picked || (session !== "*" && !leads.some(n => n.session === session))) session = (leads.find(l => nodes.some(n => !n.lead && n.session === l.session)) ?? leads[0])?.session ?? "*";
+  const options = [["*", "전체 세션"], ...leads.map(n => [n.session, `${n.tag} · ${n.title}`])];
+  $("session").replaceChildren(...options.map(([value, text]) => { const o = el("option", "", text); o.value = value; return o; }));
+  $("session").value = session;
+}
+
+function draw() {
+  const runs = nodes.filter(n => !n.lead), totals = window.AGENT_META?.totals;
+  ticks = [];
+  for (const name of TABS) { $(name).hidden = name !== tab; $(`tab-${name}`).setAttribute("aria-selected", name === tab); }
+  $("picker").hidden = tab !== "flow";
+  $("totals").replaceChildren(el("span", "muted", "전체 세션 누적 토큰"), el("strong", "num", totals ? short(sum(totals)) : "—"), el("span", "muted num", totals ? brief(totals) : "집계된 기록 없음"));
+  $("counts").replaceChildren(...Object.keys(LABEL).map(s => el("span", "", badge(s), el("b", "num", ` ${runs.filter(r => r.status === s).length}`))));
+  if (tab === "flow") { drawFlow(); drawInspector(); }
+  if (tab === "timeline") drawTimeline(runs);
+  if (tab === "history") drawHistory(runs);
+}
+
+function update() {
+  const version = `${window.AGENT_META?.published}`;
+  if (version !== drawn) { drawn = version; nodes = collect(window.AGENT_EVENTS || []); if (document.activeElement !== $("session")) drawPicker(); draw(); }
+  else if (tab === "timeline" && nodes.some(n => !n.lead && n.status === "running")) draw();
+  else ticks.forEach(tick => tick());
+  $("updated").textContent = `${clock(Date.now())} 갱신 · 열린 세션 ${nodes.filter(n => n.lead && n.status === "running").length}개`;
 }
 
 function refresh() {
   const s = document.createElement("script");
   s.src = `status-data.js?t=${Date.now()}`;
-  s.onload = s.onerror = () => { s.remove(); render(); setTimeout(refresh, 2000); };
+  s.onload = s.onerror = () => { s.remove(); update(); setTimeout(refresh, 2000); };
   document.head.append(s);
 }
+
+for (const name of TABS) $(`tab-${name}`).onclick = () => { tab = name; draw(); };
+$("session").onchange = e => { session = e.target.value; picked = true; e.target.blur(); draw(); };
+$("zoom-in").onclick = () => zoom(1.2);
+$("zoom-out").onclick = () => zoom(1 / 1.2);
+$("canvas").addEventListener("wheel", e => {
+  e.preventDefault();
+  const box = $("canvas").getBoundingClientRect();
+  zoom(Math.exp(-e.deltaY * .0015), e.clientX - box.left, e.clientY - box.top);
+}, { passive:false });
+$("canvas").addEventListener("pointerdown", e => {
+  if (e.button !== 0 || e.target.closest("button")) return;
+  const canvas = $("canvas"), from = { x:e.clientX - view.x, y:e.clientY - view.y };
+  const move = m => { view.x = m.clientX - from.x; view.y = m.clientY - from.y; place(); };
+  const stop = () => { canvas.classList.remove("panning"); canvas.removeEventListener("pointermove", move); };
+  canvas.setPointerCapture(e.pointerId);
+  canvas.classList.add("panning");
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("lostpointercapture", stop, { once:true });
+});
 refresh();
 </script>
 </body>
