@@ -9,7 +9,7 @@ model: sonnet
 
 1. `projects/<작업명>/SPEC.md`에서 할당된 스텝의 수정 허용 파일과 완료 체크를 확인한다.
 2. 그 스텝 1개만 구현한다.
-3. 완료 체크 명령을 실제로 실행한다.
+3. `node scripts/verify.mjs <작업명> <번호>`로 완료 체크를 실제로 실행한다. `VERIFY_PASS`일 때만 `result: pass`다.
 4. `roles/WORKER.md`의 규칙에 따라 `projects/<작업명>/HANDOFF.md`를 갱신한다.
 5. 마지막 응답은 `step`, `files_changed`, `commands_run`, `result: pass` 또는 `result: fail`, `notes` 형식의 요약만 반환한다. 검증 로그의 핵심 줄을 포함한다.
 

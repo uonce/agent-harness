@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), read = f => fs.readFileSync(path.join(root, f), "utf8");
+let failed = 0;
+const check = (name, body) => { try { body(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message.split("\n").slice(0, 4).join(" ")}`); } };
+const hooks = JSON.parse(read(".claude/settings.json")).hooks;
+const guards = event => (hooks[event] ?? []).filter(g => g.hooks.some(h => h.args?.some(a => a.endsWith("/scripts/guard.mjs"))));
+check("훅 등록", () => {
+  assert.equal(guards("UserPromptSubmit").length, 1); assert.equal(guards("PreToolUse").length, 1);
+  const names = guards("PreToolUse")[0].matcher.split("|"); for (const tool of ["Agent", "Task", "SendMessage", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"]) assert.ok(names.includes(tool), tool);
+  for (const event of ["UserPromptSubmit", "PreToolUse"]) for (const h of guards(event)[0].hooks) assert.ok(!h.async, "비동기 훅은 막지 못함");
+});
+check("기존 현황판 훅 유지", () => { for (const event of ["SessionStart", "PreToolUse", "SubagentStart", "SubagentStop", "SessionEnd"]) assert.ok(hooks[event].some(g => g.hooks.some(h => h.args?.some(a => a.endsWith("/scripts/agent-status.mjs")))), event); });
+check("템플릿 형식", () => { assert.match(read("templates/SPEC.template.md"), /^### \[ \] 1\. .+ \(execute\)$/m); assert.match(read("templates/SPEC.template.md"), /^- 완료 체크: `[^`]+`$/m); });
+check("문서에 절차 반영", () => {
+  assert.match(read("roles/LEAD.md"), /\[작업 <작업명> \/ 스텝 <번호>\]/); assert.match(read("roles/LEAD.md"), /`승인 <작업명>`/);
+  for (const f of ["roles/LEAD.md", "roles/WORKER.md", ".claude/agents/executor.md"]) assert.match(read(f), /verify\.mjs/, f);
+});
+console.log(failed ? `DOCS_FAILED ${failed}` : "DOCS_OK");
+process.exitCode = failed ? 1 : 0;
