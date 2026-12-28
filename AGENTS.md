@@ -13,6 +13,7 @@
 - Plan / Review (상위 모델): 3~6단계 계획 작성(각 단계별 수정 허용 파일 + 완료 증명 체크 명시). 리뷰 시 Pass 또는 정확한 수정안(Revise)만 출력.
 - Deep Analysis (상위 모델): 난제·아키텍처 변경 시 파일을 수정하지 않고 대안 2개 비교, 의존성, 핵심 가정만 정리.
 - Execute (표준/경량 모델): 지정된 1개 스텝만 실행 후 아래 형식으로 HANDOFF.md 갱신.
+- 팀장은 `roles\LEAD.md`, 워커는 `roles\WORKER.md`를 읽고 따른다.
 
 ## Handoff Format (20줄 이내)
 - step / files_changed / commands_run / result (pass|fail) / notes

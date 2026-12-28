@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에이전트 현황판</title>
+<style>
+:root { color-scheme: light; --page:#f5f5f5; --surface:#fff; --text:#191919; --muted:#666; --line:#e2e2e2; --running:#257de0; --done:#0aac23; --fail:#dc3c3d; --stopped:#8a8a8a; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#101010; --surface:#191919; --text:#efefef; --muted:#9c9c9c; --line:#333; --running:#338ced; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:24px; background:var(--page); color:var(--text); font:14px/1.5 "Segoe UI","Malgun Gothic",sans-serif; }
+main { max-width:1100px; margin:auto; display:grid; gap:16px; }
+header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:8px; }
+h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+.muted { color:var(--muted); }
+section { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:16px; overflow-x:auto; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; padding:0; background:none; border:0; }
+.tile { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+.tile strong { display:block; font-size:28px; line-height:1.2; }
+.icon { display:inline-block; width:1.3em; font-weight:700; }
+.running .icon { color:var(--running); } .done .icon { color:var(--done); } .fail .icon { color:var(--fail); } .stopped .icon { color:var(--stopped); }
+.row { display:grid; grid-template-columns:130px minmax(200px,1fr) 70px; gap:12px; align-items:center; height:28px; }
+.track { position:relative; height:100%; border-left:1px solid var(--line); }
+.bar { position:absolute; top:7px; height:14px; min-width:4px; border-radius:4px; }
+.bar.running { background:var(--running); } .bar.done { background:var(--done); } .bar.fail { background:var(--fail); } .bar.stopped { background:var(--stopped); }
+.axis { display:flex; justify-content:space-between; }
+.num { text-align:right; font-variant-numeric:tabular-nums; }
+table { width:100%; border-collapse:collapse; }
+th,td { text-align:left; padding:8px; border-top:1px solid var(--line); vertical-align:top; }
+th { border-top:0; color:var(--muted); font-weight:500; }
+td:not(:last-child) { white-space:nowrap; } td:last-child { min-width:240px; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>에이전트 현황판</h1><span class="muted" id="updated"></span></header>
+  <section class="tiles" id="tiles" aria-label="상태 요약"></section>
+  <section><h2>타임라인</h2><div id="timeline"></div></section>
+  <section><h2>작업 내역</h2><div id="history"></div></section>
+</main>
+<script>
+const LABEL = { running:["●","작업 중"], done:["✓","완료"], fail:["✕","실패 보고"], stopped:["■","중단"] };
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const clock = t => new Date(t).toLocaleTimeString("ko-KR", { hour12:false });
+const span = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s/60)}분 ${s%60}초` : `${Math.floor(s/3600)}시간 ${Math.floor(s%3600/60)}분`; };
+const badge = s => { const n = el("span", s); n.append(el("span", "icon", LABEL[s][0]), LABEL[s][1]); return n; };
+
+function collect(events) {
+  const runs = [], open = new Map(), sessions = new Set();
+  for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
+    const key = `${e.source}/${e.session}/${e.id}`;
+    if (e.event === "SessionStart") sessions.add(e.session);
+    if (e.event === "SubagentStart") {
+      const run = { agent:e.agent || "agent", source:e.source, session:e.session, start:e.ts, end:null, status:"running", note:"" };
+      runs.push(run); open.set(key, run);
+    }
+    if (e.event === "SubagentStop" && open.has(key)) {
+      Object.assign(open.get(key), { end:e.ts, status:e.status || "done", note:e.note }); open.delete(key);
+    }
+    if (e.event === "SessionEnd") {
+      sessions.delete(e.session);
+      for (const [k, run] of open) if (run.session === e.session) { run.end = e.ts; run.status = "stopped"; run.note = "세션이 먼저 종료됨"; open.delete(k); }
+    }
+  }
+  return { runs, sessions:sessions.size };
+}
+
+function render() {
+  const now = Date.now(), { runs, sessions } = collect(window.AGENT_EVENTS || []);
+  $("updated").textContent = `${clock(now)} 갱신 · 열린 세션 ${sessions}개`;
+  $("tiles").replaceChildren(...Object.keys(LABEL).map(s => {
+    const t = el("div", "tile"); t.append(badge(s), el("strong", "", runs.filter(r => r.status === s).length)); return t;
+  }));
+  if (!runs.length) {
+    $("timeline").replaceChildren(el("p", "muted", "아직 기록된 서브에이전트가 없습니다."));
+    $("history").replaceChildren(el("p", "muted", "팀장이 일을 맡기면 여기에 표시됩니다."));
+    return;
+  }
+  const recent = runs.slice(-20), from = recent[0].start;
+  const to = Math.max(from + 1000, ...recent.map(r => r.end ?? now));
+  const lines = recent.map(r => {
+    const row = el("div", "row"), track = el("div", "track"), bar = el("div", `bar ${r.status}`), end = r.end ?? now;
+    bar.style.left = `min(${(r.start - from) / (to - from) * 100}%, calc(100% - 4px))`;
+    bar.style.width = `${(end - r.start) / (to - from) * 100}%`;
+    row.title = `${r.agent} (${r.source}) · ${LABEL[r.status][1]}\n${clock(r.start)} ~ ${r.end ? clock(r.end) : "진행 중"} · ${span(end - r.start)}`;
+    track.append(bar);
+    const name = el("span", r.status); name.append(el("span", "icon", LABEL[r.status][0]), r.agent);
+    row.append(name, track, el("span", "num muted", span(end - r.start)));
+    return row;
+  });
+  const axis = el("div", "row muted"), ticks = el("div", "axis");
+  ticks.append(el("span", "", clock(from)), el("span", "", clock(to)));
+  axis.append(el("span"), ticks, el("span"));
+  $("timeline").replaceChildren(...lines, axis);
+
+  const table = el("table"), head = el("tr");
+  ["상태", "에이전트", "실행 도구", "시작", "소요", "마지막 보고"].forEach(h => head.append(el("th", "", h)));
+  table.append(head);
+  for (const r of runs.slice(-50).reverse()) {
+    const tr = el("tr"), state = el("td"); state.append(badge(r.status));
+    tr.append(state, ...[r.agent, r.source, clock(r.start), span((r.end ?? now) - r.start), r.note].map(v => el("td", "", v)));
+    table.append(tr);
+  }
+  $("history").replaceChildren(table);
+}
+
+function refresh() {
+  const s = document.createElement("script");
+  s.src = `status-data.js?t=${Date.now()}`;
+  s.onload = s.onerror = () => { s.remove(); render(); setTimeout(refresh, 2000); };
+  document.head.append(s);
+}
+refresh();
+</script>
+</body>
+</html>

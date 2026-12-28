@@ -1,0 +1,15 @@
+{
+  "default_mode": "single",
+  "lead_priority": ["claude", "codex", "gemini"],
+  "single_agents": {
+    "execute": "executor",
+    "review": "reviewer",
+    "analyze": "deep-analyst"
+  },
+  "external_workers": {
+    "codex": { "enabled": true, "login_command": "codex login", "priority": 1 },
+    "gemini": { "enabled": true, "login_command": "gemini", "priority": 2 }
+  },
+  "timeouts_sec": { "review": 180, "analyze": 300, "execute": 600 },
+  "cooldown_minutes": { "rate_limit": 45, "timeout": 10 }
+}
