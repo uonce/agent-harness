@@ -19,10 +19,12 @@ function opensBash(line) {
 }
 
 export function parseSpec(text) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n"), steps = [], errors = [], headings = [];
-  let step = null, fence = null;
+  const lines = text.replace(/\r\n/g, "\n").split("\n"), steps = [], errors = [], headings = [], notes = new Set();
+  let step = null, fence = null, noting = false;
   lines.forEach((raw, index) => {
     const line = index ? raw : raw.replace(/^\uFEFF/, "");
+    if (!fence && line.startsWith("## ")) noting = line.trimEnd() === "## 결정 기록";
+    else if (noting) notes.add(index);
     if (fence) {
       const close = line.trim();
       if (close.length >= fence.mark.length && close === fence.mark[0].repeat(close.length)) {
@@ -39,6 +41,10 @@ export function parseSpec(text) {
     }
     if (/^###? /.test(line) || STEP_LIKE.test(line)) {
       step = null;
+      if (noting && STEP_LIKE.test(line)) {
+        errors.push(`${index + 1}행: 결정 기록 안에 스텝 제목`);
+        return;
+      }
       const found = STEP.exec(line);
       if (found) {
         step = { number: Number(found[2]), state: found[1], name: found[3], kind: found[4], files: [], commands: [], errors: [] };
@@ -60,13 +66,14 @@ export function parseSpec(text) {
     }
   });
   if (fence) errors.push("닫히지 않은 코드 펜스");
-  return { steps, errors, headings };
+  return { steps, errors, headings, notes };
 }
 
 export function fingerprint(text) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  for (const index of parseSpec(text).headings) lines[index] = lines[index].replace(/\[[ x?-]\]/, "[ ]");
-  return createHash("sha256").update(lines.join("\n")).digest("hex");
+  const { headings, notes } = parseSpec(text);
+  for (const index of headings) lines[index] = lines[index].replace(/\[[ x?-]\]/, "[ ]");
+  return createHash("sha256").update(lines.filter((_, index) => !notes.has(index)).join("\n")).digest("hex");
 }
 
 export function readSpec(root, task) {

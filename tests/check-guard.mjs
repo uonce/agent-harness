@@ -65,6 +65,12 @@ check("A SPEC이 바뀌면 다시 승인", () => {
 });
 check("A 체크박스와 줄바꿈은 승인 유지", () => { const t = make(); t.say("승인 demo"); fs.writeFileSync(t.spec, SPEC.replace("### [ ] 1.", "### [x] 1.").replace("### [ ] 2.", "### [-] 2.").replaceAll("\n", "\r\n")); passes(t.call("t1", STEP1), "체크박스"); });
 check("A 펜스 안 제목은 스텝이 아니며 지문에 포함", () => { const t = make(); t.say("승인 demo"); blocks(t.call("t1", "[작업 demo / 스텝 9]"), "가짜 스텝"); fs.writeFileSync(t.spec, SPEC.replace("### [ ] 9.", "### [x] 9.")); blocks(t.call("t2", STEP1), "펜스 내용 변경"); });
+check("A 결정 기록은 승인 유지", () => {
+  const t = make(), note = "\n## 결정 기록\n- 첫 결정\n\n```\n## 펜스 안\n```\n- 둘째\n\n## 하지 않을 것\n- 없음\n", write = text => fs.writeFileSync(t.spec, SPEC + text);
+  write(note); t.say("승인 demo"); write(note.replace("- 둘째", "- 둘째\n- 셋째: 바꿈")); passes(t.call("t1", STEP1), "결정 추가");
+  write(note.replace("- 없음", "- 바뀜")); blocks(t.call("t1", STEP1), "다른 구간 변경", /승인 demo/);
+  write(note.replace("- 둘째", "### [ ] 8. 몰래 (execute)\n- 수정 허용 파일: `x.js`")); blocks(t.call("t1", "[작업 demo / 스텝 8]"), "결정 기록 안의 스텝"); blocks(t.call("t1", STEP1), "형식 오류");
+});
 check("A 승인 취소", () => { const t = make(); t.say("승인 demo"); t.say("승인 취소 demo"); blocks(t.call("t1", STEP1), "취소"); });
 check("A 다른 세션에서도 유효", () => { const t = make(); t.say("승인 demo"); passes(t.hook("PreToolUse", { session_id: "S9", tool_name: "Agent", tool_use_id: "x", tool_input: { prompt: STEP1, subagent_type: "executor" } }), "다른 세션"); });
 check("B 표식·스텝·종류·범위", () => {
