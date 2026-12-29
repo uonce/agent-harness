@@ -59,8 +59,8 @@ function runnable(task, number) {
 function delegate(input) {
   const marker = parseMarker(input.tool_input.prompt);
   if (!marker) block("지시문에 위임 표식 '[작업 <작업명> / 스텝 <번호>]'이 하나 있어야 한다.");
-  runnable(marker.task, marker.step);
-  append("dispatches.jsonl", { ts: Date.now(), session: input.session_id, tool_use_id: input.tool_use_id, task: marker.task, step: marker.step });
+  const { files } = runnable(marker.task, marker.step);
+  append("dispatches.jsonl", { ts: Date.now(), session: input.session_id, tool_use_id: input.tool_use_id, task: marker.task, step: marker.step, files });
 }
 
 function metaFor(input, agent) {

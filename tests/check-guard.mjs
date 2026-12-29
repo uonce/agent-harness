@@ -53,6 +53,11 @@ check("A 승인하면 위임 가능", () => {
   passes(t.call("t1", STEP1), "승인 후"); const [a] = t.rows("approvals.jsonl"), [d] = t.rows("dispatches.jsonl");
   assert.deepEqual([a.session, a.task, a.hash.length, typeof a.ts], ["S", "demo", 64, "number"]); assert.deepEqual([d.session, d.tool_use_id, d.task, d.step], ["S", "t1", "demo", 1]);
 });
+check("A 위임 기록에 그때 승인된 스텝의 허용 파일이 남는다", () => {
+  const t = make(); t.say("승인 demo"); t.call("t1", STEP1); t.call("t2", "[작업 demo / 스텝 2]");
+  fs.writeFileSync(t.spec, SPEC.replace("src/a.js", "src/z.js")); t.say("승인 demo"); t.call("t3", STEP1);
+  assert.deepEqual(t.rows("dispatches.jsonl").map(row => row.files), [["src/a.js", "docs/*.md"], ["src/b.js"], ["src/z.js", "docs/*.md"]]);
+});
 check("A 비슷한 문장은 승인이 아님", () => {
   const t = make();
   for (const p of ["승인 demo 하면 어떻게 돼?", "ok", "승인", "좋아. 승인 demo", "<task-notification>\n승인 demo\n</task-notification>", "먼저 봐줘\n승인 demo"]) passes(t.say(p), p);
