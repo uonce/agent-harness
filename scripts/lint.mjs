@@ -122,12 +122,15 @@ const records = name => lines(name).map(line => JSON.parse(line));
 
 const outsideResearch = files => files.filter(file => !matchesAllowed(file, RESEARCH_FILES));
 
+const dispatched = () => records("dispatches.jsonl").filter(record => Array.isArray(record.files));
+
+const covers = (record, file) => matchesAllowed(path.relative(baseDir(root, record.task), path.join(root, file)), record.files);
+
 function violation(files, reason, accepts) {
   const pending = outsideResearch(files);
   if (!pending.length) return null;
-  const dispatches = records("dispatches.jsonl").filter(record => Array.isArray(record.files));
-  const outside = pending.filter(file => !dispatches.some(record =>
-    accepts(record, file) && matchesAllowed(path.relative(baseDir(root, record.task), path.join(root, file)), record.files)));
+  const dispatches = dispatched();
+  const outside = pending.filter(file => !dispatches.some(record => accepts(record, file) && covers(record, file)));
   return outside.length ? `${reason}: ${outside.join(", ")}` : null;
 }
 
@@ -144,34 +147,73 @@ function save(file, state) {
   fs.writeFileSync(file, JSON.stringify(state));
 }
 
-function active(session, role, since) {
-  const latest = new Map();
-  let recent = false;
+function halts(transcript) {
+  const found = new Map();
+  if (!transcript) return found;
+  let text;
+  try { text = fs.readFileSync(transcript, "utf8"); }
+  catch (error) {
+    if (error.code === "ENOENT") return found;
+    throw error;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.includes("Successfully stopped task")) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const result = row.toolUseResult;
+    if (row.type === "user" && result?.task_type === "local_agent" && String(result.message).startsWith("Successfully stopped task")) found.set(result.task_id, Date.parse(row.timestamp));
+  }
+  return found;
+}
+
+function ran(input, role, since) {
+  const latest = new Map(), found = new Set();
   for (const line of lines("events.jsonl")) {
     if (!line.includes("\"Subagent")) continue;
     let event;
     try { event = JSON.parse(line); } catch { continue; }
-    if (!["SubagentStart", "SubagentStop"].includes(event.event) || event.session !== session) continue;
-    if (event.role === role && event.ts >= since) recent = true;
+    if (!["SubagentStart", "SubagentStop"].includes(event.event) || event.session !== input.session_id) continue;
+    if (event.role === role && event.ts >= since) found.add(event.id);
     latest.set(event.id, event);
   }
-  return recent || [...latest.values()].some(event => event.event === "SubagentStart" && event.role === role);
+  const open = [...latest.values()].filter(event => event.event === "SubagentStart" && event.role === role);
+  const halted = open.length ? halts(input.transcript_path) : null;
+  for (const { id, ts } of open) {
+    const at = halted.get(id);
+    if (!(at >= ts) || at >= since) found.add(id);
+  }
+  return [...found];
+}
+
+function toolUseOf(input, agent) {
+  if (!input.transcript_path || !SAFE_ID.test(agent ?? "")) return null;
+  try { return load(path.join(input.transcript_path.replace(/\.jsonl$/, ""), "subagents", `agent-${agent}.meta.json`))?.toolUseId ?? null; }
+  catch { return null; }
+}
+
+function delegated(input, workers) {
+  if (!workers.length) return [];
+  const mine = dispatched().filter(record => record.session === input.session_id);
+  return workers.flatMap(worker => {
+    const toolUse = toolUseOf(input, worker);
+    const linked = toolUse ? mine.filter(record => record.tool_use_id === toolUse) : [];
+    return linked.length ? linked : mine;
+  });
 }
 
 async function shell(input) {
   if (!SHELLS.includes(input.tool_name) || input.agent_id) return;
   if (!SAFE_ID.test(input.tool_use_id ?? "")) return note("tool_use_id를 파일 이름에 쓸 수 없다.");
   const file = path.join(store, `shell-${input.session_id}-${input.tool_use_id}.json`);
-  if (input.hook_event_name === "PreToolUse") {
-    if (!active(input.session_id, "executor", Infinity)) save(file, await snapshot());
-    return;
-  }
+  if (input.hook_event_name === "PreToolUse") return save(file, await snapshot());
   const before = load(file);
   if (!before) return;
   fs.rmSync(file, { force: true });
-  if (active(input.session_id, "executor", before.ts)) return;
-  const changed = await changes(before, await snapshot());
-  const files = active(input.session_id, "researcher", before.ts) ? outsideResearch(changed) : changed;
+  let files = await changes(before, await snapshot());
+  if (!files.length) return;
+  const excused = delegated(input, ran(input, "executor", before.ts));
+  files = files.filter(name => !excused.some(record => covers(record, name)));
+  if (ran(input, "researcher", before.ts).length) files = outsideResearch(files);
   if (!files.length) return;
   note(`팀장이 셸로 결과물을 고쳤다: ${files.join(", ")}. 더 고치지 말고 되돌릴지 워커에게 맡길지 정한다.`);
   process.exitCode = 2;

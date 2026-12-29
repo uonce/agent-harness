@@ -8,7 +8,7 @@ const self = fileURLToPath(import.meta.url);
 const tower = path.resolve(path.dirname(self), "..");
 const windows = process.platform === "win32";
 const HOOKS = ".githooks";
-const HOOK = `${HOOKS}/pre-commit`;
+const HOOK_FILES = ["pre-commit", "pre-merge-commit"].map(name => `${HOOKS}/${name}`);
 
 function git(dir, ...args) {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
@@ -49,8 +49,24 @@ const hooksPath = dir => optional(dir, "config", "--get", "core.hooksPath");
 const ours = text => text !== null && text.includes("commit-check.mjs");
 
 export const uninstalled = root => repositories(root)
-  .filter(([, dir]) => hooksPath(dir) !== HOOKS || !ours(read(path.join(dir, HOOK))))
+  .filter(([, dir]) => hooksPath(dir) !== HOOKS || !HOOK_FILES.every(hook => ours(read(path.join(dir, hook)))))
   .map(([name]) => name);
+
+const GIT_HOOK_NAMES = [
+  "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+  "pre-rebase", "post-checkout", "post-merge", "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+  "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate", "fsmonitor-watchman",
+  "p4-changelist", "p4-prepare-changelist", "p4-post-changelist", "p4-pre-submit", "post-index-change",
+];
+
+function gitHooks(dir) {
+  const folder = path.resolve(dir, git(dir, "rev-parse", "--git-common-dir").trim(), "hooks");
+  try { return fs.readdirSync(folder).filter(name => GIT_HOOK_NAMES.includes(name)); }
+  catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
 
 function install() {
   const script = self.replaceAll("\\", "/").replaceAll("'", "'\\''");
@@ -64,27 +80,30 @@ function install() {
       refuse(`core.hooksPath가 이미 '${current}'다.`);
       continue;
     }
-    const file = path.join(dir, HOOK), text = read(file);
-    if (real(dir) === real(tower)) {
-      if (!ours(text)) {
-        refuse(`${HOOK}이 없거나 다른 내용이다.`);
-        continue;
-      }
-    } else {
-      if (text !== null && !ours(text)) {
-        refuse(`${HOOK}이 이미 있다.`);
-        continue;
-      }
-      const tracked = git(dir, "ls-files", "--", HOOK).trim();
-      if (!tracked) {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, `#!/bin/sh\nexec node '${script}'\n`, { mode: 0o755 });
-        const exclude = path.resolve(dir, git(dir, "rev-parse", "--git-path", "info/exclude").trim());
-        const listed = read(exclude) ?? "";
-        if (!listed.split(/\r?\n/).includes(`/${HOOK}`)) {
-          fs.mkdirSync(path.dirname(exclude), { recursive: true });
-          fs.appendFileSync(exclude, `${listed && !listed.endsWith("\n") ? "\n" : ""}/${HOOK}\n`);
-        }
+    const existing = current === null ? gitHooks(dir) : [];
+    if (existing.length) {
+      refuse(`.git/hooks에 이미 쓰는 훅이 있다(${existing.join(", ")}). core.hooksPath를 정하면 이 훅이 꺼진다.`);
+      continue;
+    }
+    const own = real(dir) === real(tower);
+    const other = HOOK_FILES.find(hook => {
+      const text = read(path.join(dir, hook));
+      return own ? !ours(text) : text !== null && !ours(text);
+    });
+    if (other) {
+      refuse(own ? `${other}이 없거나 다른 내용이다.` : `${other}이 이미 있다.`);
+      continue;
+    }
+    for (const hook of own ? [] : HOOK_FILES) {
+      if (git(dir, "ls-files", "--", hook).trim()) continue;
+      const file = path.join(dir, hook);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `#!/bin/sh\nexec node '${script}'\n`, { mode: 0o755 });
+      const exclude = path.resolve(dir, git(dir, "rev-parse", "--git-path", "info/exclude").trim());
+      const listed = read(exclude) ?? "";
+      if (!listed.split(/\r?\n/).includes(`/${hook}`)) {
+        fs.mkdirSync(path.dirname(exclude), { recursive: true });
+        fs.appendFileSync(exclude, `${listed && !listed.endsWith("\n") ? "\n" : ""}/${hook}\n`);
       }
     }
     git(dir, "config", "core.hooksPath", HOOKS);
@@ -113,7 +132,8 @@ function inspect(top) {
     git(top, "ls-files", "-s", "-z"),
     entries.map(entry => [entry.index, entry.tree, entry.name, fingerprint(path.join(top, entry.name))]),
   ]);
-  return { mixed, state };
+  const untracked = entries.filter(entry => entry.index === "?").map(entry => entry.name);
+  return { mixed, untracked, state };
 }
 
 function run(command, cwd, limit) {
@@ -140,6 +160,7 @@ async function check() {
   if (!command) throw new Error(`'${name}' 저장소의 테스트 명령이 없다. ${path.join(tower, "config.json")}의 commit_tests.${name}에 테스트 명령을 정해라.`);
   const before = inspect(top);
   if (before.mixed.length) throw new Error(`스테이지에 올린 파일에 올리지 않은 수정이 더 있다: ${before.mixed.join(", ")}`);
+  if (before.untracked.length) throw new Error(`git에 올리지 않았거나 이번 커밋에 넣지 않은 새 파일이 있다: ${before.untracked.join(", ")}. 커밋에 넣거나 .gitignore에 적는다.`);
   const seconds = Number(config.timeouts_sec?.execute) || 600;
   const { code, timedOut } = await run(command, top, seconds * 1000);
   if (timedOut) throw new Error(`테스트가 ${seconds}초를 넘었다: ${command}`);

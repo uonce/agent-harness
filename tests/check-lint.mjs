@@ -160,25 +160,89 @@ check("F PowerShell과 실패한 셸도 잡고 겹친 호출은 id로 짝짓는�
   caught(t.post("p1", { tool_name: "PowerShell" }), "scripts/a.js", "scripts/b.js");
 });
 
-check("F 서브에이전트와 실행 중인 executor가 있으면 건너뛴다", () => {
+const DEMO_A = "projects/demo/src/a.js";
+const tracked = t => {
+  const transcript = path.join(dir, `tr${count}.jsonl`), halted = [];
+  const halt = (ts, id = "S-executor", type = "local_agent") => {
+    halted.push({ type: "user", timestamp: new Date(ts).toISOString(), toolUseResult: { message: `Successfully stopped task: ${id}`, task_id: id, task_type: type } });
+    fs.writeFileSync(transcript, halted.map(row => `${JSON.stringify(row)}\n`).join(""));
+  };
+  const meta = toolUseId => put(dir, `tr${count}/subagents/agent-S-executor.meta.json`, JSON.stringify({ toolUseId }));
+  const shell = change => t.shell(change, { transcript_path: transcript });
+  return { halt, meta, shell };
+};
+
+check("F 서브에이전트는 건너뛰고 executor가 아닌 워커는 영향이 없다", () => {
   const t = make();
   silent(t.shell(() => t.write("scripts/a.js"), { agent_id: "w1" }));
-  t.agent("SubagentStart");
-  silent(t.shell(() => t.write("scripts/b.js")));
-  assert.deepEqual(t.state(), []);
-  t.agent("SubagentStop", "executor", Date.now() - 1000);
-  caught(t.shell(() => t.write("scripts/c.js")), "scripts/c.js");
+  t.dispatch();
   t.agent("SubagentStart", "reviewer");
-  caught(t.shell(() => t.write("scripts/d.js")), "scripts/d.js");
+  caught(t.shell(() => t.write("scripts/new-x.js")), "scripts/new-x.js");
 });
 
-check("F 셸이 도는 동안 executor가 시작하면 건너뛴다", () => {
+check("F Z1 executor가 도는 중에도 맡긴 파일만 빼고 잡는다", () => {
   const t = make();
-  silent(t.shell(() => {
+  t.dispatch();
+  t.agent("SubagentStart");
+  t.write("scripts/c.js", "worker\n");
+  const r = t.shell(() => {
+    for (const name of ["scripts/a.js", "scripts/new-x.js", "scripts/b.js", DEMO_A, "projects/harness/HANDOFF.md"]) t.write(name);
+  });
+  caught(r, `고쳤다: ${DEMO_A}, scripts/b.js.`);
+  lacks(r, "scripts/a.js", "scripts/new-x.js", "scripts/c.js");
+  t.agent("SubagentStop", "executor", Date.now() - 1000);
+  caught(t.shell(() => t.write("scripts/a.js", "lead\n")), "scripts/a.js");
+});
+
+check("F Z1 셸이 도는 동안 돈 executor에게도 맡긴 파일만 뺀다", () => {
+  const t = make();
+  t.dispatch();
+  const r = t.shell(() => {
     t.agent("SubagentStart");
     t.write("scripts/a.js");
+    t.write("scripts/b.js");
     t.agent("SubagentStop");
-  }));
+  });
+  caught(r, "scripts/b.js");
+  lacks(r, "scripts/a.js");
+});
+
+check("F Z1 맡긴 기록이 없는 executor와 다른 세션의 기록은 아무것도 빼지 않는다", () => {
+  const t = make();
+  t.dispatch("harness", { session: "T" });
+  t.agent("SubagentStart");
+  caught(t.shell(() => t.write("scripts/a.js")), "scripts/a.js");
+});
+
+check("F Z1 워커와 이어지면 그 위임만, 아니면 세션의 위임 전체를 뺀다", () => {
+  const t = make(), x = tracked(t);
+  t.dispatch("harness", { tool_use_id: "d1" });
+  t.dispatch("demo", { tool_use_id: "d2" });
+  t.agent("SubagentStart");
+  const both = value => () => { t.write("scripts/a.js", value); t.write(DEMO_A, value); };
+  silent(x.shell(both("one\n")));
+  x.meta("unknown");
+  silent(x.shell(both("two\n")));
+  x.meta("d2");
+  const r = x.shell(both("three\n"));
+  caught(r, "scripts/a.js");
+  lacks(r, DEMO_A);
+});
+
+check("F Z1 TaskStop으로 멈춘 executor는 끝난 것으로 본다", () => {
+  const t = make(), x = tracked(t);
+  t.dispatch();
+  t.agent("SubagentStart", "executor", Date.now() - 3000);
+  x.halt(Date.now() - 2000, "S-other");
+  x.halt(Date.now() - 2000, "S-executor", "local_bash");
+  silent(x.shell(() => t.write("scripts/a.js", "one\n")));
+  x.halt(Date.now() - 2000);
+  caught(x.shell(() => t.write("scripts/a.js", "two\n")), "scripts/a.js");
+  t.agent("SubagentStart", "executor", Date.now() - 1000);
+  silent(x.shell(() => t.write("scripts/a.js", "three\n")));
+  const r = x.shell(() => { x.halt(Date.now()); t.write("scripts/a.js", "four\n"); t.write("scripts/b.js"); });
+  caught(r, "scripts/b.js");
+  lacks(r, "scripts/a.js");
 });
 
 check("F 다른 세션에 남은 executor 기록은 셸 검사를 끄지 않는다", () => {

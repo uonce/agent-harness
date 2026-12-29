@@ -177,7 +177,7 @@ function repo(folder, installed) {
   git("init", "-q");
   if (!installed) return git;
   fs.mkdirSync(path.join(folder, ".githooks"), { recursive: true });
-  fs.writeFileSync(path.join(folder, ".githooks/pre-commit"), "#!/bin/sh\nexec node scripts/commit-check.mjs\n");
+  for (const name of ["pre-commit", "pre-merge-commit"]) fs.writeFileSync(path.join(folder, ".githooks", name), "#!/bin/sh\nexec node scripts/commit-check.mjs\n");
   git("config", "core.hooksPath", ".githooks");
   return git;
 }
@@ -223,6 +223,36 @@ check("G 훅이 없는 저장소가 있으면 커밋 차단", () => {
   demo("config", "core.hooksPath", "other"); blocks(t.bash("git commit -m x"), "다른 값", /demo/); demo("config", "core.hooksPath", ".githooks");
   fs.rmSync(path.join(t.root, ".githooks/pre-commit")); blocks(t.bash("git commit -m x"), "훅 파일 없음", /harness/);
   git("config", "--unset", "core.hooksPath");
+});
+check("G Z3 병합 훅이 없어도 미설치", () => {
+  const t = make(); repo(t.root, true); repo(path.join(t.root, "projects/demo"), true);
+  passes(t.bash("git commit -m x"), "둘 다 설치");
+  fs.rmSync(path.join(t.root, "projects/demo/.githooks/pre-merge-commit"));
+  blocks(t.bash("git commit -m x"), "병합 훅 없음", /demo.*commit-check\.mjs install/);
+});
+check("G Z4 설치 확인 오류는 커밋을 막는다", () => {
+  const t = make(); repo(t.root, true);
+  fs.writeFileSync(path.join(t.root, "projects/demo/.git"), "gitdir: missing\n");
+  blocks(t.bash("git commit -m x"), "확인 오류", /설치를 확인하지 못했다: .*git/);
+  passes(t.bash("git status"), "조회");
+});
+check("G Z3 병합의 --no-verify 차단", () => {
+  const t = make(); repo(t.root, true);
+  for (const c of [
+    "git merge --no-verify x", "git merge x --no-veri", "git merge --no-verif x", "git merge -n --no-verify x", "git merge -m x --no-verify side", "git merge -S --no-verify x", "git -C C:/x merge --no-verify x",
+    "git pull --no-verify", "git pull origin main --no-verif", "git.exe pull --rebase --no-veri", "git status && git merge --no-verify x", "bash -c 'git pull --no-verify'", "git merge --no-verify --abort",
+  ]) for (const tool of ["Bash", "PowerShell"]) blocks(t.bash(c, undefined, tool), c, /no-verify/);
+  for (const c of [
+    "git merge x", "git pull", "git merge -n x", "git merge --no-ff --no-edit x", "git merge --no-verify-signatures x", "git pull --no-verify-signatures", "git merge -m \"see --no-verify docs\" x",
+    "git merge -m --no-verify x", "git merge --message \"--no-verify\" x", "git merge x -- --no-verify", "git log --grep='git merge --no-verify'", "git commit -m 'git merge --no-verify'", "git merge-base --is-ancestor a b",
+  ]) passes(t.bash(c), c);
+});
+check("G Z3 병합과 pull도 훅 설치를 확인", () => {
+  const t = make(), install = /commit-check\.mjs install/; repo(t.root, false);
+  for (const c of ["git merge x", "git merge --no-ff x", "git merge --continue", "git pull", "git pull origin main", "git merge -m --abort x"]) blocks(t.bash(c), c, install);
+  for (const c of ["git merge --abort", "git merge --quit", "git -C C:/x merge --abort", "git merge-base a b", "git fetch"]) passes(t.bash(c), c);
+  repo(t.root, true);
+  for (const c of ["git merge x", "git pull"]) passes(t.bash(c), c);
 });
 check("D 읽기 명령 허용", () => {
   const t = make();

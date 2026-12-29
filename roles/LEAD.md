@@ -53,10 +53,10 @@
 - **커밋:** `reviewer` 통과와 사용자 승인 후 한다. 규칙·설정과 스크립트는 커밋을 나누고, 변경 이유는 커밋 메시지에 남긴다.
 
 ## 훅과 린트
-**훅이 막는 것** (`scripts\guard.mjs`, 커밋 테스트는 git `pre-commit`):
+**훅이 막는 것** (`scripts\guard.mjs`, 커밋 테스트는 git `pre-commit`·`pre-merge-commit`):
 - 팀장이 편집 도구로 팀장 파일 밖의 관제탑 파일을 고치는 것
 - 승인 없는 `executor` 위임, `executor`의 편집 도구가 허용 파일 밖을 고치는 것, `reviewer`·`deep-analyst`의 쓰기, `researcher`가 `research\` 밖에 쓰는 것
-- 테스트를 통과하지 않은 커밋, `--no-verify`
+- 테스트를 통과하지 않은 커밋(병합 커밋 포함), 올리지 않은 새 파일을 둔 커밋, `git commit`의 `--no-verify`와 `-n`, `git merge`·`git pull`의 `--no-verify`
 
 **린트가 잡는 것** (`scripts\lint.mjs`):
 - 팀장이 셸로 결과물을 고친 것 (셸을 쓴 직후)
@@ -65,10 +65,11 @@
 
 **못 잡는 것** (규칙으로 지킨다):
 - 백그라운드 셸이 나중에 고친 파일
-- 이 세션의 `executor`가 도는 동안에는 셸 직후 검사를 건너뛴다. 그때 맡긴 파일을 팀장이 셸로 고치면 끝내 잡히지 않으므로, `executor`가 도는 동안 팀장은 셸로 파일을 고치지 않는다.
+- 도는 `executor`에게 맡긴 허용 파일을 팀장이 셸로 고친 것. `TaskStop`이 아닌 방법으로 멈춰 끝남 기록이 없는 `executor`도 도는 것으로 본다. 그동안 팀장은 그 파일을 셸로 고치지 않는다.
 - 위반을 남긴 채 새 세션을 연 경우
 - `node scripts/lint.mjs`를 직접 실행하면, 일부만 커밋한 뒤 남은 정상 작업을 위반으로 본다.
-- git 별칭이나 스크립트 안의 커밋, Claude Code 밖에서의 `--no-verify`, 병합 커밋, 새 파일을 빠뜨린 커밋
+- git 별칭이나 스크립트 안의 커밋, Claude Code 밖에서의 `--no-verify`
+- `git revert`, `git cherry-pick`, `git rebase`가 만드는 커밋은 훅이 돌지 않는다. revert와 cherry-pick은 `--no-commit`으로 만든 뒤 `git commit`하고, rebase는 끝난 뒤 전체 테스트를 돌린다.
 - 자체 저장소가 없는 작업 폴더나 ignore된 파일을 셸로 고친 것
 - `executor`의 셸 명령은 미리 막지 못한다. `verify.mjs`가 사후에 찾는 것은 커밋되지 않았고 ignore되지 않은 변경뿐이다.
 

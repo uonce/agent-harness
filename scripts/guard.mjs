@@ -23,7 +23,8 @@ const NESTED_PROMPTS = [
 const GIT_NAMES = ["git", "git.exe", "git.cmd"];
 const GIT_VALUE_OPTIONS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
 const COMMIT_VALUE_OPTIONS = ["--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"];
-const CONFIG_VALUE_OPTIONS = ["-f", "--file", "--blob", "--type", "--default", "--comment", "--value"];
+const MERGE_VALUE_OPTIONS = ["--message", "--file", "--strategy", "--strategy-option", "--into-name", "--cleanup"];
+const CONFIG_VALUE_OPTIONS =["-f", "--file", "--blob", "--type", "--default", "--comment", "--value"];
 const CONFIG_VERBS = ["set", "unset", "rename-section", "remove-section", "edit"];
 const HOOKS_KEY = /^core\.hookspath(?:=|$)/i;
 
@@ -380,6 +381,23 @@ function setsGitConfig(words) {
   return false;
 }
 
+function mergeOptions(args) {
+  const found = [];
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const arg = args[i];
+    if (arg.startsWith("--")) {
+      found.push(arg);
+      if (arg.length > 2 && MERGE_VALUE_OPTIONS.some(option => option.startsWith(arg))) i++;
+    } else if (arg.startsWith("-")) {
+      for (let at = 1; at < arg.length; at++) {
+        if ("mFsXo".includes(arg[at]) && at === arg.length - 1) i++;
+        if ("mFsXoSr".includes(arg[at])) break;
+      }
+    }
+  }
+  return found;
+}
+
 function guardCommit(command, powershell) {
   let commits = false, environment = false;
   for (const words of commandLines(command, powershell)) {
@@ -394,6 +412,12 @@ function guardCommit(command, powershell) {
       }
       const args = words.slice(at + 1);
       if (words[at] === "config" && changesHooksPath(args)) block("core.hooksPath는 바꿀 수 없다.");
+      if (words[at] === "merge" || words[at] === "pull") {
+        const options = mergeOptions(args);
+        if (options.some(option => option.length >= "--no-veri".length && "--no-verify".startsWith(option))) block("git merge와 git pull의 --no-verify는 쓸 수 없다. 테스트를 통과해야 커밋한다.");
+        if (words[at] === "pull" || !options.some(option => option === "--abort" || option === "--quit")) commits = true;
+        return;
+      }
       if (words[at] !== "commit") return;
       commits = true;
       if (skipsVerify(args)) block("git commit의 --no-verify와 -n은 쓸 수 없다. 테스트를 통과해야 커밋한다.");
@@ -401,7 +425,9 @@ function guardCommit(command, powershell) {
   }
   if (!commits) return;
   if (environment) block("GIT_CONFIG 환경 변수를 바꾸고 커밋할 수 없다.");
-  const missing = uninstalled(root);
+  let missing;
+  try { missing = uninstalled(root); }
+  catch (error) { block(`커밋 훅 설치를 확인하지 못했다: ${error.message}`); }
   if (missing.length) block(`커밋 훅이 설치되지 않은 저장소가 있다: ${missing.join(", ")}. 먼저 'node scripts/commit-check.mjs install'을 실행한다.`);
 }
 
