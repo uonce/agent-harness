@@ -38,7 +38,7 @@ function make() {
   const say = prompt => hook("UserPromptSubmit", { prompt });
   const call = (id, prompt, subagent_type = "executor", env) => hook("PreToolUse", { tool_name: "Agent", tool_use_id: id, tool_input: { description: "d", prompt, subagent_type } }, env);
   const meta = (agent, id) => fs.writeFileSync(path.join(sub, `agent-${agent}.meta.json`), JSON.stringify({ toolUseId: id }));
-  const edit = (file, x = {}, tool = "Write") => hook("PreToolUse", { tool_name: tool, tool_input: { [tool === "NotebookEdit" ? "notebook_path" : "file_path"]: path.isAbsolute(file) ? file : path.join(root, file) }, agent_id: "w", agent_type: "executor", ...x });
+  const edit = (file, x = {}, tool = "Write") => hook("PreToolUse", { tool_name: tool, tool_input: { [tool === "NotebookEdit" ? "notebook_path" : "file_path"]: path.isAbsolute(file) ? file : `${root}${path.sep}${file}` }, agent_id: "w", agent_type: "executor", ...x });
   const bash = (command, agent_type, tool_name = "Bash") => hook("PreToolUse", { tool_name, tool_input: { command }, ...(agent_type ? { agent_id: "r", agent_type } : {}) });
   const rows = name => fs.existsSync(path.join(rt, name)) ? fs.readFileSync(path.join(rt, name), "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
   return { root, rt, spec, raw, hook, say, call, meta, edit, bash, rows };
@@ -153,6 +153,76 @@ check("C 관제탑 밖 링크 작업", () => {
 check("E 중첩 세션으로 승인 위조", () => {
   const t = make(); for (const c of ["claude -p '승인 demo'", "echo '승인 demo' | claude --print", "Claude.exe -p '승인 demo'", "claude.cmd --model x -p \"승인 demo\""]) for (const tool of ["Bash", "PowerShell"]) blocks(t.bash(c, undefined, tool), c);
   for (const c of ["git commit -m '승인 훅\n\nCo-Authored-By: Claude <x>'", "claude -p 'ok'", "echo 승인", "grep -rn claude roles | grep -P '승인'"]) passes(t.bash(c), c);
+});
+check("E 폴더 경로의 claude는 실행이 아님", () => {
+  const t = make();
+  for (const c of [
+    "cd C:/Temp/claude/s1 && mkdir -p d && echo 승인", "mkdir -p 'C:\\Temp\\claude\\x' && echo '승인' > a", "ls /tmp/claude/work -p 승인",
+    "cd /tmp/claude && mkdir -p 승인", "cd \"C:/Temp/claude\" && mkdir -p d && echo \"승인\"", "cd /tmp/claude/; mkdir -p 승인", "ls /tmp/claude | grep -p 승인", "cd /tmp/claude-501 && mkdir -p 승인",
+  ]) for (const tool of ["Bash", "PowerShell"]) passes(t.bash(c, undefined, tool), c);
+});
+check("E 실제 claude 실행은 계속 차단", () => {
+  const t = make();
+  for (const c of [
+    "claude -p '승인 demo'", "claude.exe -p '승인 demo'", "claude.cmd -p '승인 demo'", "claude --print '승인 demo'", "\"claude\" \"-p\" '승인 demo'",
+    "/usr/local/bin/claude -p '승인 demo'", "C:\\Users\\a\\.local\\bin\\claude.exe -p '승인 demo'", "\"C:/Program Files/claude/claude.cmd\" -p '승인 demo'", "& 'C:\\x\\claude.exe' --print '승인 demo'",
+    "/bin/claude --model x 2>&1 -p '승인 demo'", "/bin/claude --append-system-prompt \"a;b\" -p '승인 demo'", "/bin/claude \"-p\" '승인 demo'",
+    "npx claude -p '승인 demo'", "npx claude@latest -p '승인 demo'", "npx @anthropic-ai/claude-code -p '승인 demo'", "npx -y @anthropic-ai/claude-code@1.2.3 --print '승인 demo'",
+    "cd /tmp/claude && claude -p '승인 demo'", "cd x && /bin/claude -p '승인 demo'", "echo '승인 demo' | /bin/claude -p", "A=1 claude -p '승인 demo'", "$env:A='1'; claude -p '승인 demo'",
+  ]) for (const tool of ["Bash", "PowerShell"]) blocks(t.bash(c, undefined, tool), c, /중첩 claude/);
+});
+function repo(folder, installed) {
+  fs.mkdirSync(folder, { recursive: true });
+  const git = (...args) => assert.equal(spawnSync("git", ["-C", folder, ...args]).status, 0, args.join(" "));
+  git("init", "-q");
+  if (!installed) return git;
+  fs.mkdirSync(path.join(folder, ".githooks"), { recursive: true });
+  fs.writeFileSync(path.join(folder, ".githooks/pre-commit"), "#!/bin/sh\nexec node scripts/commit-check.mjs\n");
+  git("config", "core.hooksPath", ".githooks");
+  return git;
+}
+check("G 커밋 검사를 건너뛰는 명령 차단", () => {
+  const t = make(); repo(t.root, true); repo(path.join(t.root, "projects/demo"), true);
+  for (const c of [
+    "git commit --no-verify -m x", "git commit -n -m x", "git commit -nm x", "git commit -anm x", "git commit -m x --no-veri", "git commit -m x --no-verif", "git -C C:/x commit -n", "git -c user.name=a commit --no-verify -m x",
+    "git.exe commit -n", "\"C:/Program Files/Git/cmd/git.exe\" commit -n -m x", "A=1 git commit -n", "git status && git commit -n", "git status; git commit -n", "echo x | git commit -n -F -", "git status\ngit commit -n -m x",
+    "git commit 2>&1 -n -m x", "git commit -m x 2>/dev/null --no-verify", "bash -c 'git commit -n -m x'", "sh -lc \"git commit --no-verify -m x\"", "cmd /c \"git commit -n\"", "powershell -Command \"git commit -n\"",
+    "eval 'git commit -n'", "echo $(git commit -n -m x)", "echo \"$(git commit -n -m x)\"", "git commit -m \"$(date)\" -n", "if true; then git commit -n; fi", "bash <<EOF\ngit commit -n\nEOF",
+    "git commit -m \"$(cat <<'EOF'\nit's (a) message\nEOF\n)\" -n", "cat <<'EOF' > f\nx\nEOF\ngit commit -n -m x",
+  ]) blocks(t.bash(c), c, /no-verify/);
+  for (const c of ["git commit -n -m x", "git commit `\n -n -m x", "git commit -m @'\nit's\n'@ --no-verify", "if ($?) { git commit -n -m x }", "& \"C:\\Git\\cmd\\git.exe\" commit -n"]) blocks(t.bash(c, undefined, "PowerShell"), c, /no-verify/);
+  blocks(t.bash("git commit -n -m x", "executor"), "executor", /no-verify/);
+});
+check("G core.hooksPath 변경 차단", () => {
+  const t = make(); repo(t.root, true);
+  for (const c of [
+    "git -c core.hooksPath= commit -m x", "git -c core.hookspath=/dev/null commit -m x", "git -c 'core.hooksPath=x' status", "git -C C:/x -c core.hooksPath=x commit -m x", "git --config-env=core.hooksPath=V commit -m x", "git --config-env core.hooksPath=V commit -m x",
+    "git config core.hooksPath x", "git config core.hooksPath ''", "git config --local core.hooksPath x", "git config --global core.HooksPath x", "git -C x config core.hooksPath .git/hooks", "git config --unset core.hooksPath", "git config set core.hooksPath x", "git config unset core.hooksPath",
+    "git config --replace-all core.hooksPath x", "git config --remove-section core", "git config rename-section core other",
+  ]) for (const tool of ["Bash", "PowerShell"]) blocks(t.bash(c, undefined, tool), c, /hooksPath/);
+  for (const c of ["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x", "export GIT_CONFIG_GLOBAL=/tmp/x; git commit -m x", "env GIT_CONFIG_PARAMETERS=x git commit -m x"]) blocks(t.bash(c), c, /GIT_CONFIG/);
+  for (const c of ["$env:GIT_CONFIG_COUNT='1'; git commit -m x", "$env:GIT_CONFIG_COUNT = 1; git commit -m x", "Set-Item env:GIT_CONFIG_COUNT 1; git commit -m x"]) blocks(t.bash(c, undefined, "PowerShell"), c, /GIT_CONFIG/);
+});
+check("G 글자만 들어 있는 명령은 통과", () => {
+  const t = make(); repo(t.root, true);
+  for (const c of [
+    "git commit -m \"fix -n handling\"", "git commit -m '--no-verify 금지'", "git commit -m -n", "git commit -am \"a -n b\"", "git commit -mn", "git commit --message \"-n\"", "git commit -F -n.txt", "git commit -m x -- -n", "git commit --no-verbose -m x", "git commit -uno -m x",
+    "git log -n 5", "git log --grep='--no-verify'", "git grep 'git commit -n'", "grep -rn 'git commit --no-verify' roles", "echo 'git -c core.hooksPath=x'", "git config --get core.hooksPath", "git config core.hooksPath", "git config core.hooksPath 2>/dev/null", "git config get core.hooksPath", "git config user.name core.hooksPath",
+    "node scripts/commit-check.mjs install", "grep GIT_CONFIG_COUNT= scripts", "git commit -m 'GIT_CONFIG_COUNT=1 설명'", "GIT_CONFIG_GLOBAL=/tmp/x git init", "git commit -m x # --no-verify", "git merge -n x",
+    "git commit -m \"$(cat <<'EOF'\n제목\n\n- git commit -n 과 --no-verify 를 막는다 (a) it's\ngit config core.hooksPath x\nEOF\n)\"", "git commit -F - <<EOF\ngit commit -n\nEOF", "git commit -m \"a\ngit commit -n\"",
+  ]) passes(t.bash(c), c);
+  for (const c of ["git commit -m @'\n-n 과 --no-verify, it's\ngit commit -n\n'@", "git commit -m \"say `\"-n`\"\"", "git -C C:\\work\\ commit -m x"]) passes(t.bash(c, undefined, "PowerShell"), c);
+});
+check("G 훅이 없는 저장소가 있으면 커밋 차단", () => {
+  const t = make(), git = repo(t.root, false), install = /commit-check\.mjs install/;
+  blocks(t.bash("git commit -m x"), "미설치", install); passes(t.bash("git status"), "조회");
+  repo(t.root, true); passes(t.bash("git commit -m x"), "설치");
+  const demo = repo(path.join(t.root, "projects/demo"), false);
+  blocks(t.bash("git -C projects/demo commit -m x"), "작업 저장소", /demo/); blocks(t.bash("git commit -m x", undefined, "PowerShell"), "하나라도", install);
+  repo(path.join(t.root, "projects/demo"), true); passes(t.bash("git commit -m x"), "모두 설치");
+  demo("config", "core.hooksPath", "other"); blocks(t.bash("git commit -m x"), "다른 값", /demo/); demo("config", "core.hooksPath", ".githooks");
+  fs.rmSync(path.join(t.root, ".githooks/pre-commit")); blocks(t.bash("git commit -m x"), "훅 파일 없음", /harness/);
+  git("config", "--unset", "core.hooksPath");
 });
 check("D 읽기 명령 허용", () => {
   const t = make();

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { uninstalled } from "./commit-check.mjs";
 import { baseDir, matchesAllowed, parseMarker, readSpec } from "./spec.mjs";
 
 const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
@@ -11,7 +12,20 @@ const READ_ONLY = ["reviewer", "deep-analyst"];
 const GUARDED = ["executor", "researcher", ...READ_ONLY];
 const READERS = ["cat", "head", "tail", "ls", "wc", "grep"];
 const GIT_READERS = ["status", "diff", "log", "show", "rev-parse", "ls-files", "blame"];
-const NESTED_PROMPT = /(?<![\w.-])[Cc][Ll][Aa][Uu][Dd][Ee](?:\.[Ee][Xx][Ee]|\.[Cc][Mm][Dd])?(?![\w.-]).*(?<![\w-])(?:-p|--print)(?![\w-])/;
+const CLAUDE_NAME = String.raw`[Cc][Ll][Aa][Uu][Dd][Ee](?:\.[Ee][Xx][Ee]|\.[Cc][Mm][Dd])?(?![\w.-]|[\\/][^\s"'])`;
+const PACKAGE_NAME = String.raw`@anthropic-ai/claude-code(?:@[\w.^~-]+)?(?![\w.\\/-])`;
+const PROMPT_FLAG = String.raw`(?<![\w-])(?:-p|--print)(?![\w-])`;
+const SAME_COMMAND = String.raw`(?:["']|(?!["']))(?:"(?:\\.|[^"\\])*"|'[^']*'|\d?>&\d|[^;&|"'])*?["']?`;
+const NESTED_PROMPTS = [
+  new RegExp(String.raw`(?<![\w.\\/-])${CLAUDE_NAME}.*${PROMPT_FLAG}`),
+  new RegExp(String.raw`(?:(?<=[\\/])${CLAUDE_NAME}|${PACKAGE_NAME})${SAME_COMMAND}${PROMPT_FLAG}`),
+];
+const GIT_NAMES = ["git", "git.exe", "git.cmd"];
+const GIT_VALUE_OPTIONS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"];
+const COMMIT_VALUE_OPTIONS = ["--message", "--file", "--reuse-message", "--reedit-message", "--template", "--author", "--date", "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"];
+const CONFIG_VALUE_OPTIONS = ["-f", "--file", "--blob", "--type", "--default", "--comment", "--value"];
+const CONFIG_VERBS = ["set", "unset", "rename-section", "remove-section", "edit"];
+const HOOKS_KEY = /^core\.hookspath(?:=|$)/i;
 
 class Blocked extends Error {}
 const block = reason => { throw new Blocked(reason); };
@@ -191,6 +205,206 @@ function readOnly(command) {
   }
 }
 
+const basename = word => word.split(/[\\/]/).pop().toLowerCase();
+
+function commandLines(text, powershell) {
+  const found = [];
+  const escape = powershell ? "`" : "\\";
+  let at = 0;
+  const scan = closer => {
+    let words = [], word = null, redirect = false, depth = 0, heredocs = [];
+    const add = part => { word = (word ?? "") + part; };
+    const endWord = () => {
+      if (word === null) return;
+      if (redirect) redirect = false;
+      else words.push(word);
+      word = null;
+    };
+    const endSegment = () => {
+      endWord();
+      if (words.length) found.push(words);
+      words = [];
+      redirect = false;
+    };
+    const substitution = () => {
+      const start = at;
+      at += 2;
+      scan(")");
+      add(text.slice(start, at + 1));
+    };
+    const backticks = () => {
+      let end = at + 1;
+      while (end < text.length && text[end] !== "`") end += text[end] === "\\" ? 2 : 1;
+      found.push(...commandLines(text.slice(at + 1, end).replace(/\\`/g, "`"), false));
+      add(text.slice(at, end + 1));
+      at = end;
+    };
+    const quoted = () => {
+      add("");
+      for (at++; at < text.length && text[at] !== '"'; at++) {
+        const c = text[at], next = text[at + 1];
+        if (c === escape && next !== undefined && (powershell || '"\\$`\r\n'.includes(next))) {
+          if (next !== "\r" && next !== "\n") add(next);
+          at++;
+        } else if (c === "$" && next === "(") substitution();
+        else if (c === "`" && !powershell) backticks();
+        else add(c);
+      }
+    };
+    const bodies = () => {
+      for (const { delimiter, tabs, shell } of heredocs) {
+        const body = [];
+        while (at + 1 < text.length) {
+          const end = text.indexOf("\n", at + 1);
+          const line = text.slice(at + 1, end < 0 ? text.length : end).replace(/\r$/, "");
+          at = end < 0 ? text.length - 1 : end;
+          if ((tabs ? line.replace(/^\t+/, "") : line) === delimiter) break;
+          body.push(line);
+        }
+        if (shell) found.push(...commandLines(body.join("\n"), false));
+      }
+      heredocs = [];
+    };
+    for (; at < text.length; at++) {
+      const c = text[at], next = text[at + 1];
+      const here = powershell && c === "@" && (next === "'" || next === '"') && /^@['"][ \t]*\r?\n/.exec(text.slice(at, at + 80));
+      const heredoc = !powershell && c === "<" && next === "<" && /^<<(-?)[ \t]*\\?(['"]?)([A-Za-z_][\w.-]*)\2/.exec(text.slice(at, at + 200));
+      if (here) {
+        const end = text.indexOf(`\n${next}@`, at + 2);
+        add(text.slice(at + here[0].length, end < 0 ? text.length : end));
+        at = end < 0 ? text.length : end + 2;
+      } else if (c === "'") {
+        const end = text.indexOf("'", at + 1);
+        add(text.slice(at + 1, end < 0 ? text.length : end));
+        at = end < 0 ? text.length : end;
+      } else if (c === '"') quoted();
+      else if (c === escape) {
+        if (next === "\r" && text[at + 2] === "\n") at += 2;
+        else {
+          if (next !== "\n" && next !== undefined) add(next);
+          at++;
+        }
+      } else if (c === "$" && next === "(") substitution();
+      else if (c === "`") backticks();
+      else if (c === "#" && word === null) {
+        const end = text.indexOf("\n", at);
+        at = (end < 0 ? text.length : end) - 1;
+      } else if (c === " " || c === "\t" || c === "\r") endWord();
+      else if (c === "\n") {
+        endSegment();
+        bodies();
+      } else if (heredoc) {
+        endWord();
+        heredocs.push({ delimiter: heredoc[3], tabs: heredoc[1] === "-", shell: words.some(other => /^(bash|sh|zsh|dash)(\.exe)?$/.test(basename(other))) });
+        at += heredoc[0].length - 1;
+      } else if (c === "<" || c === ">" || c === "&" && next === ">") {
+        if (word !== null && /^(\d|\*)$/.test(word)) word = null;
+        else endWord();
+        while ("<>&|".includes(text[at + 1] || " ")) at++;
+        redirect = true;
+      } else if (c === "(") {
+        endSegment();
+        depth++;
+      } else if (c === ")") {
+        endSegment();
+        if (depth) depth--;
+        else if (closer === ")") return;
+      } else if (c === ";" || c === "|" || c === "&") endSegment();
+      else add(c);
+    }
+    endSegment();
+    bodies();
+  };
+  scan(null);
+  return found.flatMap(words => [words, ...innerLines(words)]);
+}
+
+function innerLines(words) {
+  return words.flatMap((word, index) => {
+    const name = basename(word).replace(/\.exe$/, ""), rest = words.slice(index + 1);
+    const after = pattern => {
+      const found = rest.findIndex(other => pattern.test(other));
+      return found < 0 ? null : rest.slice(found + 1);
+    };
+    if (["bash", "sh", "zsh", "dash"].includes(name)) {
+      const script = after(/^-[a-z]*c$/)?.[0];
+      return script ? commandLines(script, false) : [];
+    }
+    const inner = ["powershell", "pwsh"].includes(name) ? after(/^-c(o(m(m(a(nd?)?)?)?)?)?$/i)
+      : name === "cmd" ? after(/^\/\/?[ck]$/i)
+      : ["eval", "iex", "invoke-expression"].includes(name) ? rest : null;
+    return inner?.length ? commandLines(inner.join(" "), name !== "eval") : [];
+  });
+}
+
+function skipsVerify(args) {
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const arg = args[i];
+    if (arg.startsWith("--")) {
+      if (arg.length >= "--no-veri".length && "--no-verify".startsWith(arg)) return true;
+      if (arg.length > 2 && COMMIT_VALUE_OPTIONS.some(option => option.startsWith(arg))) i++;
+    } else if (arg.startsWith("-")) {
+      for (let at = 1; at < arg.length; at++) {
+        if (arg[at] === "n") return true;
+        if ("mFcCt".includes(arg[at]) && at === arg.length - 1) i++;
+        if ("mFcCtSu".includes(arg[at])) break;
+      }
+    }
+  }
+  return false;
+}
+
+function changesHooksPath(args) {
+  const flags = [], values = [];
+  for (let i = 0; i < args.length; i++) {
+    if (!args[i].startsWith("-")) values.push(args[i]);
+    else {
+      flags.push(args[i]);
+      if (CONFIG_VALUE_OPTIONS.includes(args[i])) i++;
+    }
+  }
+  if (flags.some(flag => /^(--get(-all|-regexp|-urlmatch)?|--list|-l)$/.test(flag)) || ["get", "list"].includes(values[0])) return false;
+  const verb = CONFIG_VERBS.includes(values[0]) ? values.shift() : null;
+  if (/-section$/.test(verb) || flags.some(flag => /^--(remove|rename)-section$/.test(flag))) return values[0]?.toLowerCase() === "core";
+  if (!/^core\.hookspath$/i.test(values[0] ?? "")) return false;
+  return values.length > 1 || verb === "set" || verb === "unset" || flags.some(flag => /^--(unset|unset-all|add|replace-all)$/.test(flag));
+}
+
+function setsGitConfig(words) {
+  if (/^\$\{?env:GIT_CONFIG/i.test(words[0])) return words.length > 1 || words[0].includes("=");
+  if (["set-item", "si", "new-item", "ni"].includes(words[0].toLowerCase())) return words.some(word => /^env:[\\/]?GIT_CONFIG/i.test(word));
+  for (const word of words) {
+    if (/^GIT_CONFIG\w*=/i.test(word)) return true;
+    if (!/^(\w+=.*|export|env|set|declare|typeset|-.*)$/s.test(word)) return false;
+  }
+  return false;
+}
+
+function guardCommit(command, powershell) {
+  let commits = false, environment = false;
+  for (const words of commandLines(command, powershell)) {
+    environment ||= setsGitConfig(words);
+    words.forEach((word, index) => {
+      if (!GIT_NAMES.includes(basename(word))) return;
+      let at = index + 1;
+      for (; words[at]?.startsWith("-"); at += GIT_VALUE_OPTIONS.includes(words[at]) ? 2 : 1) {
+        const option = words[at];
+        const key = option === "-c" || option === "--config-env" ? words[at + 1] : option.startsWith("--config-env=") ? option.slice(13) : "";
+        if (HOOKS_KEY.test(key ?? "")) block("core.hooksPath는 바꿀 수 없다.");
+      }
+      const args = words.slice(at + 1);
+      if (words[at] === "config" && changesHooksPath(args)) block("core.hooksPath는 바꿀 수 없다.");
+      if (words[at] !== "commit") return;
+      commits = true;
+      if (skipsVerify(args)) block("git commit의 --no-verify와 -n은 쓸 수 없다. 테스트를 통과해야 커밋한다.");
+    });
+  }
+  if (!commits) return;
+  if (environment) block("GIT_CONFIG 환경 변수를 바꾸고 커밋할 수 없다.");
+  const missing = uninstalled(root);
+  if (missing.length) block(`커밋 훅이 설치되지 않은 저장소가 있다: ${missing.join(", ")}. 먼저 'node scripts/commit-check.mjs install'을 실행한다.`);
+}
+
 const LEAD_FILES = ["projects/*/SPEC*.md", "projects/*/HANDOFF*.md", "me/**/*"];
 const RESEARCH_FILES = ["projects/*/research/**/*"];
 const WRITERS = "결과물은 executor가, 조사 문서는 researcher가 쓴다.";
@@ -234,7 +448,8 @@ function preTool(input) {
   } else if (tool === "Bash" || tool === "PowerShell") {
     const command = input.tool_input.command, folded = command.toLowerCase();
     if (["approvals.jsonl", "dispatches.jsonl"].some(name => folded.includes(name)) || folded.includes("guard.mjs") && folded.includes("userpromptsubmit")) block("승인·위임 기록은 셸로 다룰 수 없다.");
-    if (command.includes("승인") && command.split("\n").some(line => NESTED_PROMPT.test(line))) block("승인이 담긴 프롬프트로 중첩 claude 세션을 실행할 수 없다.");
+    if (command.includes("승인") && command.split("\n").some(line => NESTED_PROMPTS.some(pattern => pattern.test(line)))) block("승인이 담긴 프롬프트로 중첩 claude 세션을 실행할 수 없다.");
+    guardCommit(command, tool === "PowerShell");
     if (!READ_ONLY.includes(role)) return;
     if (tool === "PowerShell") block(`${role}는 PowerShell을 쓸 수 없다.`);
     readOnly(command);

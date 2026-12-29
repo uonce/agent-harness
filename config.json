@@ -11,5 +11,6 @@
     "gemini": { "enabled": true, "login_command": "gemini", "priority": 2 }
   },
   "timeouts_sec": { "review": 180, "analyze": 300, "execute": 600 },
-  "cooldown_minutes": { "rate_limit": 45, "timeout": 10 }
+  "cooldown_minutes": { "rate_limit": 45, "timeout": 10 },
+  "commit_tests": { "harness": "node tests/run.mjs" }
 }
