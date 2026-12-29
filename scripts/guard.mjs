@@ -8,7 +8,7 @@ const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPat
 const runtime = path.join(root, ".runtime");
 const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const READ_ONLY = ["reviewer", "deep-analyst"];
-const GUARDED = ["executor", ...READ_ONLY];
+const GUARDED = ["executor", "researcher", ...READ_ONLY];
 const READERS = ["cat", "head", "tail", "ls", "wc", "grep"];
 const GIT_READERS = ["status", "diff", "log", "show", "rev-parse", "ls-files", "blame"];
 const NESTED_PROMPT = /(?<![\w.-])[Cc][Ll][Aa][Uu][Dd][Ee](?:\.[Ee][Xx][Ee]|\.[Cc][Mm][Dd])?(?![\w.-]).*(?<![\w-])(?:-p|--print)(?![\w-])/;
@@ -191,6 +191,37 @@ function readOnly(command) {
   }
 }
 
+const LEAD_FILES = ["projects/*/SPEC*.md", "projects/*/HANDOFF*.md", "me/**/*"];
+const RESEARCH_FILES = ["projects/*/research/**/*"];
+const WRITERS = "결과물은 executor가, 조사 문서는 researcher가 쓴다.";
+
+function inTower(target) {
+  const top = real(root, root);
+  if (within(top, target)) return path.relative(top, target);
+  const projects = path.join(root, "projects");
+  for (const name of fs.existsSync(projects) ? fs.readdirSync(projects) : []) {
+    const folder = path.join(projects, name);
+    if (!fs.existsSync(folder)) continue;
+    const base = real(folder, root);
+    if (within(base, target)) return path.join("projects", name, path.relative(base, target));
+  }
+  return null;
+}
+
+function edit(input, target) {
+  const role = input.agent_type;
+  if (within(real(runtime, root), target)) block(".runtime/은 직접 쓸 수 없다.");
+  if (READ_ONLY.includes(role)) block(`${role}는 읽기 전용이다.`);
+  if (role === "executor") return scope(input, target);
+  const relative = inTower(target);
+  if (role === "researcher") {
+    if (relative === null || !matchesAllowed(relative, RESEARCH_FILES)) block(`researcher는 projects/<작업명>/research/ 아래만 쓸 수 있다 (${target}). 결과물은 executor가 쓴다.`);
+  } else if (relative !== null) {
+    if (input.agent_id) block(`${role ?? "이 서브에이전트"}는 관제탑 파일을 쓸 수 없다 (${target}). ${WRITERS}`);
+    if (!matchesAllowed(relative, LEAD_FILES)) block(`팀장은 SPEC, HANDOFF, me/ 파일만 쓸 수 있다 (${target}). ${WRITERS}`);
+  }
+}
+
 function preTool(input) {
   const tool = input.tool_name, role = input.agent_type;
   if (tool === "Agent" || tool === "Task") {
@@ -199,10 +230,7 @@ function preTool(input) {
     resume(input);
   } else if (EDIT_TOOLS.includes(tool)) {
     const file = tool === "NotebookEdit" ? input.tool_input.notebook_path : input.tool_input.file_path;
-    const target = real(file, input.cwd ?? root);
-    if (within(real(runtime, root), target)) block(".runtime/은 직접 쓸 수 없다.");
-    if (READ_ONLY.includes(role)) block(`${role}는 읽기 전용이다.`);
-    if (role === "executor") scope(input, target);
+    edit(input, real(file, input.cwd ?? root));
   } else if (tool === "Bash" || tool === "PowerShell") {
     const command = input.tool_input.command, folded = command.toLowerCase();
     if (["approvals.jsonl", "dispatches.jsonl"].some(name => folded.includes(name)) || folded.includes("guard.mjs") && folded.includes("userpromptsubmit")) block("승인·위임 기록은 셸로 다룰 수 없다.");

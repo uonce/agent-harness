@@ -97,7 +97,43 @@ check("C 위임 연결", () => {
   t.meta("w", "t1"); fs.appendFileSync(t.spec, "\n변경\n"); blocks(t.edit("projects/demo/src/a.js"), "SPEC 변경 뒤");
 });
 check("C harness 작업의 기준은 루트", () => { const t = make(); fs.writeFileSync(path.join(t.root, "projects/harness/SPEC.md"), SPEC.replace("src/a.js", "scripts/x.mjs")); t.say("승인 harness"); passes(t.call("t1", "[작업 harness / 스텝 1]"), "위임"); t.meta("w", "t1"); passes(t.edit("scripts/x.mjs"), "루트"); passes(t.edit("projects/harness/HANDOFF.md"), "HANDOFF"); blocks(t.edit("projects/harness/scripts/x.mjs"), "작업 폴더"); });
-check("C 팀장은 막지 않음", () => { const t = make(); passes(t.edit("projects/demo/src/b.js", { agent_id: undefined, agent_type: undefined }), "팀장"); });
+const LEAD = { agent_id: undefined, agent_type: undefined };
+const TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+const rootOutside = path.join(path.parse(process.cwd()).root, "harness-outside.txt");
+check("C 팀장은 팀장 파일만", () => {
+  const t = make();
+  for (const f of ["projects/demo/SPEC.md", "projects/demo/SPEC-next.md", "projects/demo/HANDOFF.md", "projects/demo/HANDOFF-2.md", "me/design-style.md", "me/a/b.md", "projects/demo/src/../SPEC.md"]) passes(t.edit(f, LEAD), f);
+  for (const f of ["projects/demo/src/b.js", "scripts/guard.mjs", "AGENTS.md", "SPEC.md", "projects/SPEC.md", "projects/demo/docs/SPEC.md", "projects/demo/src/HANDOFF.md", "projects/demo/research/a.md", "me/../scripts/x.mjs", "projects/demo/SPEC.md/../src/b.js"]) blocks(t.edit(f, LEAD), f, /executor.*researcher/);
+  for (const tool of TOOLS) blocks(t.edit("projects/demo/src/b.js", LEAD, tool), tool);
+  for (const f of [path.join(dir, "outside.txt"), rootOutside]) passes(t.edit(f, LEAD), f);
+  if (process.platform === "win32") { passes(t.edit(path.join(t.root, "projects/demo/SPEC.md").toUpperCase(), LEAD), "대소문자 허용"); blocks(t.edit(path.join(t.root, "scripts/x.mjs").toUpperCase(), LEAD), "대소문자 차단"); }
+});
+check("B 팀장의 링크 우회 차단", () => {
+  const t = make(), away = path.join(dir, `lead${count}`); fs.mkdirSync(path.join(away, "src"), { recursive: true });
+  fs.symlinkSync(path.join(t.root, "scripts"), path.join(t.root, "me"), "junction"); blocks(t.edit("me/x.mjs", LEAD), "me 링크");
+  fs.symlinkSync(away, path.join(t.root, "projects/link"), "junction");
+  for (const f of ["projects/link/src/a.js", path.join(away, "src/a.js")]) blocks(t.edit(f, LEAD), f, /executor/);
+  passes(t.edit("projects/link/SPEC.md", LEAD), "링크 작업의 SPEC"); passes(t.edit("projects/link/research/a.md", { agent_type: "researcher" }), "링크 작업의 조사");
+});
+check("D researcher는 research 폴더만", () => {
+  const t = make(), who = { agent_type: "researcher" };
+  for (const f of ["projects/demo/research/a.md", "projects/harness/research/sub/b.md", "projects/new/research/c.md"]) for (const tool of TOOLS) passes(t.edit(f, who, tool), `${tool} ${f}`);
+  for (const f of ["projects/demo/SPEC.md", "projects/demo/HANDOFF.md", "projects/demo/research", "projects/demo/research/../src/a.js", "projects/demo/src/research/a.md", "research/a.md", "me/a.md", path.join(dir, "outside.txt"), rootOutside]) blocks(t.edit(f, who), f, /research\//);
+  fs.mkdirSync(path.join(t.root, "projects/demo/research")); fs.symlinkSync(path.join(t.root, "scripts"), path.join(t.root, "projects/demo/research/out"), "junction"); blocks(t.edit("projects/demo/research/out/x.mjs", who), "링크");
+});
+check("D 그 밖의 서브에이전트는 루트 안에 못 씀", () => {
+  const t = make();
+  for (const agent_type of ["general-purpose", "Explore", undefined]) {
+    for (const f of ["projects/demo/SPEC.md", "me/a.md", "projects/demo/research/a.md", "scripts/x.mjs"]) blocks(t.edit(f, { agent_type }), `${agent_type} ${f}`, /executor.*researcher/);
+    passes(t.edit(path.join(dir, "outside.txt"), { agent_type }), `${agent_type} 루트 밖`); blocks(t.edit(".runtime/x", { agent_type }), ".runtime");
+  }
+  for (const agent_type of ["reviewer", "deep-analyst"]) for (const f of ["me/a.md", path.join(dir, "outside.txt")]) blocks(t.edit(f, { agent_type }), `${agent_type} ${f}`, /읽기 전용/);
+});
+check("G 새 규칙의 내부 오류", () => {
+  const t = make(); fs.symlinkSync(path.join(t.root, "gone"), path.join(t.root, "broken"), "junction");
+  blocks(t.edit("broken/a.md", { agent_type: "researcher" }), "researcher", /내부 오류/);
+  for (const x of [LEAD, { agent_type: "general-purpose" }]) { const r = t.edit("broken/a.md", x); assert.equal(r.code, 0, r.err); assert.match(r.err, /내부 오류/); }
+});
 check("B 재개도 승인 확인", () => {
   const t = make(), send = to => t.hook("PreToolUse", { tool_name: "SendMessage", tool_input: { to, message: "계속" } });
   t.say("승인 demo"); t.call("t1", STEP1); t.meta("w", "t1"); t.meta("r", "other"); passes(send("w"), "승인됨");
