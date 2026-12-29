@@ -69,7 +69,7 @@
 - 위반을 남긴 채 새 세션을 연 경우
 - `node scripts/lint.mjs`를 직접 실행하면, 일부만 커밋한 뒤 남은 정상 작업을 위반으로 본다.
 - git 별칭이나 스크립트 안의 커밋, Claude Code 밖에서의 `--no-verify`
-- `git revert`, `git cherry-pick`, `git rebase`가 만드는 커밋은 훅이 돌지 않는다. revert와 cherry-pick은 `--no-commit`으로 만든 뒤 `git commit`하고, rebase는 끝난 뒤 전체 테스트를 돌린다.
+- `git revert`, `git cherry-pick`, `git rebase`, `git am`이 만드는 커밋과 빨리감기 병합은 훅이 돌지 않는다. revert와 cherry-pick은 `--no-commit`으로 만든 뒤 `git commit`하고, rebase, am, 빨리감기 병합은 끝난 뒤 전체 테스트를 돌린다.
 - 자체 저장소가 없는 작업 폴더나 ignore된 파일을 셸로 고친 것
 - `executor`의 셸 명령은 미리 막지 못한다. `verify.mjs`가 사후에 찾는 것은 커밋되지 않았고 ignore되지 않은 변경뿐이다.
 
