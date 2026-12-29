@@ -31,6 +31,7 @@ check("설계·코드·조사 스킬", () => {
 });
 check("문서에 절차 반영", () => {
   assert.match(read("roles/LEAD.md"), /\[작업 <작업명> \/ 스텝 <번호>\]/); assert.match(read("roles/LEAD.md"), /`승인 <작업명>`/);
+  for (const rule of ["`승인 취소 <작업명>`", "\"좋아\" 같은 답은 승인이 아니다"]) assert.ok(read("roles/LEAD.md").includes(rule), rule);
   for (const f of ["roles/LEAD.md", "roles/WORKER.md", ".claude/agents/executor.md"]) assert.match(read(f), /verify\.mjs/, f);
 });
 check("린트 훅 등록", () => {
@@ -47,6 +48,10 @@ check("researcher 도구", () => {
 check("스킬 길이와 복명복창 호출", () => {
   for (const name of fs.readdirSync(path.join(root, "skills"))) assert.ok(read(`skills/${name}/SKILL.md`).trim().split("\n").length <= 40, `${name} 40줄 초과`);
   assert.doesNotMatch(read("skills/in-your-own-words/SKILL.md"), /disable-model-invocation/);
+});
+check("팀장 문서 분량", () => {
+  const text = read("roles/LEAD.md").replaceAll("\r\n", "\n").trimEnd(), lines = text.split("\n").length, chars = [...text].length;
+  assert.ok(lines <= 50 && chars <= 3500, `roles/LEAD.md가 ${lines}줄, ${chars}자다(제한 50줄, 3500자). 문서를 늘리지 말고 훅이나 린트로 옮기거나 덜어낸다.`);
 });
 check("커밋 규칙", () => assert.match(read("AGENTS.md"), /모든 커밋은 테스트가 완료된 다음에 한다\..*`--no-verify`.*금지/));
 console.log(failed ? `DOCS_FAILED ${failed}` : "DOCS_OK");

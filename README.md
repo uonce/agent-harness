@@ -1,6 +1,6 @@
 # agent-harness
 
-현재 버전: **v2.0.0** ([변경 기록](CHANGELOG.md))
+현재 버전: **v2.0.1** ([변경 기록](CHANGELOG.md))
 
 AI 팀장 하나와 워커 여럿이 일하게 하는 개인용 작업 틀입니다. 팀장은 사용자와 이야기하고 결과를 평가합니다. 결과물은 워커가 만듭니다. 코드, 글, 조사, 설계에 씁니다.
 
@@ -66,12 +66,19 @@ flowchart TD
 - 팀장이 셸 명령으로 결과물을 고친 것
 - 승인받아 맡기지 않은 채 바뀐 파일
 
-**못 잡는 것**도 있습니다. 대표적인 것은 아래와 같고, 전체 목록은 [roles/LEAD.md](roles/LEAD.md#훅과-린트)에 있습니다.
+**못 잡는 것**도 있습니다.
 
 - 백그라운드 셸이 나중에 고친 파일
-- `executor`의 셸 명령 (미리 막지 못함)
-- `git revert`, `git cherry-pick`, `git rebase`, `git am`이 만드는 커밋, 빨리감기 병합
-- Claude Code 밖에서 쓴 `--no-verify`
+- 도는 `executor`에게 맡긴 허용 파일을 팀장이 셸로 고친 것. `TaskStop`이 아닌 방법으로 멈춰 끝남 기록이 없는 `executor`도 도는 것으로 봅니다.
+- 위반을 남긴 채 새 세션을 연 경우
+- git 별칭이나 스크립트 안의 커밋, Claude Code 밖에서 쓴 `--no-verify`
+- `git revert`, `git cherry-pick`, `git rebase`, `git am`이 만드는 커밋과 빨리감기 병합 (커밋 훅이 돌지 않음)
+- 자체 저장소가 없는 작업 폴더나 ignore된 파일을 셸로 고친 것
+- `executor`의 셸 명령 (미리 막지 못함). `verify.mjs`가 나중에 찾는 것은 커밋되지 않았고 ignore되지 않은 변경뿐입니다.
+
+거꾸로 잘못 알리는 경우도 있습니다. `node scripts/lint.mjs`를 직접 실행하면, 일부만 커밋한 뒤 남은 정상 작업을 위반으로 봅니다.
+
+팀장이 직접 지켜야 할 행동은 [roles/LEAD.md](roles/LEAD.md#훅과-린트)에 있습니다.
 
 ## 폴더 구성
 
