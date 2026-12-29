@@ -13,13 +13,18 @@ check("훅 등록", () => {
   const names = guards("PreToolUse")[0].matcher.split("|"); for (const tool of ["Agent", "Task", "SendMessage", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"]) assert.ok(names.includes(tool), tool);
   for (const event of ["UserPromptSubmit", "PreToolUse"]) for (const h of guards(event)[0].hooks) assert.ok(!h.async, "비동기 훅은 막지 못함");
 });
+check("조사 훅 등록", () => {
+  const group = hooks.PostToolUse.find(g => g.hooks.some(h => !h.async && h.args?.some(a => a.endsWith("/scripts/research.mjs")))), matcher = new RegExp(group.matcher);
+  for (const tool of ["WebFetch", "Write", "Edit", "MultiEdit", "mcp__Claude_Browser__navigate", "mcp__Claude_Browser__browser_batch", "mcp__claude-in-chrome__navigate"]) assert.ok(matcher.test(tool), tool);
+  for (const tool of ["Bash", "NotebookEdit", "WebSearch"]) assert.ok(!matcher.test(tool), tool);
+});
 check("기존 현황판 훅 유지", () => { for (const event of ["SessionStart", "PreToolUse", "SubagentStart", "SubagentStop", "SessionEnd"]) assert.ok(hooks[event].some(g => g.hooks.some(h => h.args?.some(a => a.endsWith("/scripts/agent-status.mjs")))), event); });
 check("템플릿 형식", () => {
   const { steps, errors } = parseSpec(read("templates/SPEC.template.md")), of = kind => steps.find(step => step.kind === kind);
   assert.deepEqual([...errors, ...steps.flatMap(step => step.errors)], []); assert.ok(of("lead")); assert.deepEqual([of("execute").files.length, of("execute").commands.length], [1, 1]);
 });
-check("설계·코드 스킬", () => {
-  for (const name of ["archi", "code"]) {
+check("설계·코드·조사 스킬", () => {
+  for (const name of ["archi", "code", "research"]) {
     const text = read(`skills/${name}/SKILL.md`), head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)[1];
     assert.match(head, new RegExp(`^name: ${name}\r?$`, "m")); assert.match(head, /^description: \S/m); assert.doesNotMatch(head, /disable-model-invocation/); assert.ok(text.trim().split("\n").length <= 40, `${name} 40줄 초과`);
   }

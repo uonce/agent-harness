@@ -41,6 +41,7 @@
 `scripts\guard.mjs`가 Claude Code에서 승인, `executor`의 수정 범위, `reviewer`·`deep-analyst`의 읽기 전용을 강제한다.
 - 막히면 우회하지 말고 이유를 해결한다. `.runtime\`의 승인·위임 기록은 직접 고치지 않는다.
 - `executor`의 셸 명령, 다른 서브에이전트, 팀장 자신의 수정은 미리 막지 못한다. `verify.mjs`가 사후에 찾는 것은 커밋되지 않았고 ignore되지 않은 변경뿐이다.
+- `scripts\research.mjs`는 연 웹페이지를 기록하고, `projects\<작업명>\research\`의 문서를 저장할 때 출처를 대조해 고칠 것을 알려 준다. 저장 자체는 막지 않는다.
 - 다른 CLI에는 이 훅이 없으므로 같은 규칙을 직접 지킨다.
 - 훅 오작동으로 작업이 막히면 사용자에게 알린다. 끄는 방법은 환경 변수 `AGENTS_GUARD=off`이며 사용자만 결정한다.
 

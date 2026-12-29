@@ -57,6 +57,21 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "^(WebFetch|Write|Edit|MultiEdit|mcp__(Claude_Browser|claude-in-chrome)__(navigate|preview_start|browser_batch))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/scripts/research.mjs"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [

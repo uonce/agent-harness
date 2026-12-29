@@ -13,6 +13,7 @@ const suites = {
   "guard-BC": dir => ["check-guard.mjs", dir, "BC"],
   "guard-DEG": dir => ["check-guard.mjs", dir, "DEG"],
   verify: dir => ["check-verify.mjs", dir],
+  research: dir => ["check-research.mjs", dir],
   docs: () => ["check-docs.mjs"],
 };
 const groups = { guard: ["guard-A", "guard-BC", "guard-DEG"] };
