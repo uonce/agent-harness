@@ -33,5 +33,21 @@ check("문서에 절차 반영", () => {
   assert.match(read("roles/LEAD.md"), /\[작업 <작업명> \/ 스텝 <번호>\]/); assert.match(read("roles/LEAD.md"), /`승인 <작업명>`/);
   for (const f of ["roles/LEAD.md", "roles/WORKER.md", ".claude/agents/executor.md"]) assert.match(read(f), /verify\.mjs/, f);
 });
+check("린트 훅 등록", () => {
+  for (const event of ["UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure"]) {
+    const group = (hooks[event] ?? []).find(g => g.hooks.some(h => !h.async && h.args?.some(a => a.endsWith("/scripts/lint.mjs"))));
+    assert.ok(group, event);
+    if (event.includes("ToolUse")) for (const tool of ["Bash", "PowerShell"]) assert.ok(group.matcher.split("|").includes(tool), `${event} ${tool}`);
+  }
+});
+check("researcher 도구", () => {
+  const tools = /^tools: (.+?)\r?$/m.exec(read(".claude/agents/researcher.md"))[1].split(/,\s*/);
+  for (const tool of ["Bash", "PowerShell", "Agent", "Task"]) assert.ok(!tools.includes(tool), tool);
+});
+check("스킬 길이와 복명복창 호출", () => {
+  for (const name of fs.readdirSync(path.join(root, "skills"))) assert.ok(read(`skills/${name}/SKILL.md`).trim().split("\n").length <= 40, `${name} 40줄 초과`);
+  assert.doesNotMatch(read("skills/in-your-own-words/SKILL.md"), /disable-model-invocation/);
+});
+check("커밋 규칙", () => assert.match(read("AGENTS.md"), /모든 커밋은 테스트가 완료된 다음에 한다\..*`--no-verify`.*금지/));
 console.log(failed ? `DOCS_FAILED ${failed}` : "DOCS_OK");
 process.exitCode = failed ? 1 : 0;
