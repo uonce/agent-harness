@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { uninstalled } from "./commit-check.mjs";
-import { baseDir, matchesAllowed, parseMarker, readSpec } from "./spec.mjs";
+import { record, snapshot } from "./review.mjs";
+import { baseDir, matchesAllowed, parseMarker, readSpec, validTask } from "./spec.mjs";
 
 const root = path.resolve(process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
 const runtime = path.join(root, ".runtime");
@@ -50,12 +51,26 @@ const approved = (task, spec) => records("approvals.jsonl").findLast(record => r
 
 function approve(input) {
   if (typeof input.prompt !== "string") return;
-  const found = /^승인 (취소 )?(\S+)$/.exec(input.prompt.trim().split(/\r?\n/)[0].trim());
+  const first = input.prompt.trim().split(/\r?\n/)[0].trim();
+  const skipped = /^평가 생략 (\S+)$/.exec(first);
+  if (skipped) return skip(skipped[1]);
+  const found = /^승인 (취소 )?(\S+)$/.exec(first);
   if (!found) return;
   const [, cancel, task] = found, spec = readSpec(root, task);
   if (!spec) return void console.log(`[guard] 작업 '${task}'의 SPEC.md가 없어 기록하지 않았다.`);
   append("approvals.jsonl", { ts: Date.now(), session: input.session_id, task, hash: cancel ? null : spec.hash });
   console.log(cancel ? `[guard] '${task}' 승인을 취소했다.` : `[guard] '${task}' 승인을 기록했다 (${spec.hash.slice(0, 8)}).`);
+}
+
+function skip(task) {
+  try {
+    const now = snapshot(root, task);
+    if (!now.list.length) return void console.log(`[guard] '${task}'에 바뀐 파일이 없어 기록하지 않았다.`);
+    record(root, task, now.files, "skip");
+    console.log(`[guard] '${task}'의 지금 내용은 평가 없이 커밋할 수 있게 기록했다. 뒤에 고치면 통하지 않는다: ${now.list.join(", ")}`);
+  } catch (error) {
+    console.log(`[guard] 평가 생략을 기록하지 못했다: ${error.message}`);
+  }
 }
 
 function runnable(task, number) {
@@ -338,6 +353,20 @@ function innerLines(words) {
   });
 }
 
+function reviewCommand(command, cwd) {
+  const lines = segments(command);
+  if (lines.length !== 1) return false;
+  const [program, script, action, task, value, ...rest] = lines[0];
+  if (program !== "node" || !script || basename(script) !== "review.mjs" || !validTask(task) || rest.length) return false;
+  if (!(action === "start" && value === undefined || action === "pass" && /^[0-9a-f]{64}$/.test(value ?? ""))) return false;
+  return path.relative(real(path.join(root, "scripts", "review.mjs"), root), real(script, cwd)) === "";
+}
+
+function recordsPass(words) {
+  const at = words.findIndex(word => basename(word) === "review.mjs");
+  return at > 0 && words[at + 1] === "pass" && words.slice(0, at).some(word => /^node(\.exe)?$/.test(basename(word)));
+}
+
 function skipsVerify(args) {
   for (let i = 0; i < args.length && args[i] !== "--"; i++) {
     const arg = args[i];
@@ -372,10 +401,10 @@ function changesHooksPath(args) {
 }
 
 function setsGitConfig(words) {
-  if (/^\$\{?env:GIT_CONFIG/i.test(words[0])) return words.length > 1 || words[0].includes("=");
-  if (["set-item", "si", "new-item", "ni"].includes(words[0].toLowerCase())) return words.some(word => /^env:[\\/]?GIT_CONFIG/i.test(word));
+  if (/^\$\{?env:(GIT_CONFIG|GITHEAD_)/i.test(words[0])) return words.length > 1 || words[0].includes("=");
+  if (["set-item", "si", "new-item", "ni"].includes(words[0].toLowerCase())) return words.some(word => /^env:[\\/]?(GIT_CONFIG|GITHEAD_)/i.test(word));
   for (const word of words) {
-    if (/^GIT_CONFIG\w*=/i.test(word)) return true;
+    if (/^(GIT_CONFIG|GITHEAD_)\w*=/i.test(word)) return true;
     if (!/^(\w+=.*|export|env|set|declare|typeset|-.*)$/s.test(word)) return false;
   }
   return false;
@@ -424,14 +453,14 @@ function guardCommit(command, powershell) {
     });
   }
   if (!commits) return;
-  if (environment) block("GIT_CONFIG 환경 변수를 바꾸고 커밋할 수 없다.");
+  if (environment) block("GIT_CONFIG나 GITHEAD_ 환경 변수를 바꾸고 커밋할 수 없다.");
   let missing;
   try { missing = uninstalled(root); }
   catch (error) { block(`커밋 훅 설치를 확인하지 못했다: ${error.message}`); }
   if (missing.length) block(`커밋 훅이 설치되지 않은 저장소가 있다: ${missing.join(", ")}. 먼저 'node scripts/commit-check.mjs install'을 실행한다.`);
 }
 
-const LEAD_FILES = ["projects/*/SPEC*.md", "projects/*/HANDOFF*.md", "me/**/*"];
+const PROTECTED = /^(scripts|\.githooks)(\/|$)|^(config\.json|\.claude\/settings(\.local)?\.json)$|(^|\/)\.git(\/|$)|:/i;
 const RESEARCH_FILES = ["projects/*/research/**/*"];
 const WRITERS = "결과물은 executor가, 조사 문서는 researcher가 쓴다.";
 
@@ -458,7 +487,7 @@ function edit(input, target) {
     if (relative === null || !matchesAllowed(relative, RESEARCH_FILES)) block(`researcher는 projects/<작업명>/research/ 아래만 쓸 수 있다 (${target}). 결과물은 executor가 쓴다.`);
   } else if (relative !== null) {
     if (input.agent_id) block(`${role ?? "이 서브에이전트"}는 관제탑 파일을 쓸 수 없다 (${target}). ${WRITERS}`);
-    if (!matchesAllowed(relative, LEAD_FILES)) block(`팀장은 SPEC, HANDOFF, me/ 파일만 쓸 수 있다 (${target}). ${WRITERS}`);
+    if (PROTECTED.test(relative.replaceAll("\\", "/"))) block(`하네스의 검사 장치는 직접 고칠 수 없다 (${target}). 승인받은 명세의 스텝으로 executor에게 맡긴다.`);
   }
 }
 
@@ -473,11 +502,13 @@ function preTool(input) {
     edit(input, real(file, input.cwd ?? root));
   } else if (tool === "Bash" || tool === "PowerShell") {
     const command = input.tool_input.command, folded = command.toLowerCase();
-    if (["approvals.jsonl", "dispatches.jsonl"].some(name => folded.includes(name)) || folded.includes("guard.mjs") && folded.includes("userpromptsubmit")) block("승인·위임 기록은 셸로 다룰 수 없다.");
-    if (command.includes("승인") && command.split("\n").some(line => NESTED_PROMPTS.some(pattern => pattern.test(line)))) block("승인이 담긴 프롬프트로 중첩 claude 세션을 실행할 수 없다.");
+    if (["approvals.jsonl", "dispatches.jsonl", "reviews.jsonl"].some(name => folded.includes(name)) || folded.includes("guard.mjs") && folded.includes("userpromptsubmit")) block("승인·위임·평가 기록은 셸로 다룰 수 없다.");
+    if ((command.includes("승인") || command.includes("평가 생략")) && command.split("\n").some(line => NESTED_PROMPTS.some(pattern => pattern.test(line)))) block("승인이나 평가 생략이 담긴 프롬프트로 중첩 claude 세션을 실행할 수 없다.");
+    if (role !== "reviewer" && commandLines(command, tool === "PowerShell").some(recordsPass)) block("평가 통과 기록은 reviewer만 남긴다. 평가를 reviewer에게 맡긴다.");
     guardCommit(command, tool === "PowerShell");
     if (!READ_ONLY.includes(role)) return;
     if (tool === "PowerShell") block(`${role}는 PowerShell을 쓸 수 없다.`);
+    if (role === "reviewer" && reviewCommand(command, input.cwd ?? root)) return;
     readOnly(command);
   }
 }

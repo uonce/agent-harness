@@ -8,4 +8,4 @@ disable-model-invocation: true
 1. `SPEC.md`, `HANDOFF.md`, `git status`, `git diff --stat`을 대조한다.
    - 작업 대상이 `projects\<작업명>`이면 해당 폴더의 `SPEC.md`·`HANDOFF.md`와 `git -C projects\<작업명> status` / `diff`를 사용한다.
 2. `SPEC.md` 스텝 체크박스를 기준으로 완료된 스텝, 진행 중 멈춘 지점, 아직 손대지 않은 스텝을 5줄 이내로 요약한다.
-3. 내가 확인(OK)하면 미완료 지점부터 이어 간다. 팀장은 `roles/LEAD.md`의 흐름대로 결과물을 워커에게 맡긴다.
+3. 내가 확인(OK)하면 미완료 지점부터 이어 간다. 팀장은 `roles/LEAD.md`의 흐름대로 작은 수정은 직접 고치고 큰 일은 `executor`에게 맡긴다.

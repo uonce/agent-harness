@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/guard.mjs"), [dir, only = "ABCDEG"] = process.argv.slice(2);
+const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/guard.mjs"), [dir, only = "ABCDEFG"] = process.argv.slice(2);
 let failed = 0;
 const check = (name, body) => { if (!only.includes(name[0])) return; try { body(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message.split("\n").slice(0, 6).join(" ")}`); } };
 const SPEC = `# SPEC
@@ -105,19 +105,19 @@ check("C harness 작업의 기준은 루트", () => { const t = make(); fs.write
 const LEAD = { agent_id: undefined, agent_type: undefined };
 const TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 const rootOutside = path.join(path.parse(process.cwd()).root, "harness-outside.txt");
-check("C 팀장은 팀장 파일만", () => {
+check("C 팀장은 검사 장치만 못 고침", () => {
   const t = make();
-  for (const f of ["projects/demo/SPEC.md", "projects/demo/SPEC-next.md", "projects/demo/HANDOFF.md", "projects/demo/HANDOFF-2.md", "me/design-style.md", "me/a/b.md", "projects/demo/src/../SPEC.md"]) passes(t.edit(f, LEAD), f);
-  for (const f of ["projects/demo/src/b.js", "scripts/guard.mjs", "AGENTS.md", "SPEC.md", "projects/SPEC.md", "projects/demo/docs/SPEC.md", "projects/demo/src/HANDOFF.md", "projects/demo/research/a.md", "me/../scripts/x.mjs", "projects/demo/SPEC.md/../src/b.js"]) blocks(t.edit(f, LEAD), f, /executor.*researcher/);
-  for (const tool of TOOLS) blocks(t.edit("projects/demo/src/b.js", LEAD, tool), tool);
+  for (const f of ["projects/demo/SPEC.md", "me/a/b.md", "projects/demo/src/b.js", "AGENTS.md", "README.md", "roles/LEAD.md", "tests/a.mjs", ".claude/agents/reviewer.md", "projects/demo/scripts/a.mjs", "projects/demo/config.json", "scripts.md", "sub/config.json", ".gitignore"]) passes(t.edit(f, LEAD), f);
+  for (const f of ["scripts/guard.mjs", "scripts/sub/new.mjs", "scripts/.hidden", ".githooks/pre-commit", ".claude/settings.json", ".claude/settings.local.json", "config.json", "me/../scripts/x.mjs", "projects/demo/../../config.json", ".git/config", "projects/demo/.git/config"]) for (const tool of TOOLS) blocks(t.edit(f, LEAD, tool), `${tool} ${f}`, /executor/);
+  blocks(t.edit(".runtime/x", LEAD), ".runtime");
   for (const f of [path.join(dir, "outside.txt"), rootOutside]) passes(t.edit(f, LEAD), f);
-  if (process.platform === "win32") { passes(t.edit(path.join(t.root, "projects/demo/SPEC.md").toUpperCase(), LEAD), "대소문자 허용"); blocks(t.edit(path.join(t.root, "scripts/x.mjs").toUpperCase(), LEAD), "대소문자 차단"); }
+  if (process.platform === "win32") { passes(t.edit(path.join(t.root, "projects/demo/SPEC.md").toUpperCase(), LEAD), "대소문자 허용"); blocks(t.edit(path.join(t.root, "scripts/x.mjs").toUpperCase(), LEAD), "대소문자 차단"); blocks(t.edit("config.json::$DATA", LEAD), "대체 스트림"); }
 });
 check("B 팀장의 링크 우회 차단", () => {
   const t = make(), away = path.join(dir, `lead${count}`); fs.mkdirSync(path.join(away, "src"), { recursive: true });
   fs.symlinkSync(path.join(t.root, "scripts"), path.join(t.root, "me"), "junction"); blocks(t.edit("me/x.mjs", LEAD), "me 링크");
   fs.symlinkSync(away, path.join(t.root, "projects/link"), "junction");
-  for (const f of ["projects/link/src/a.js", path.join(away, "src/a.js")]) blocks(t.edit(f, LEAD), f, /executor/);
+  for (const f of ["projects/link/src/a.js", path.join(away, "src/a.js")]) passes(t.edit(f, LEAD), f);
   passes(t.edit("projects/link/SPEC.md", LEAD), "링크 작업의 SPEC"); passes(t.edit("projects/link/research/a.md", { agent_type: "researcher" }), "링크 작업의 조사");
 });
 check("D researcher는 research 폴더만", () => {
@@ -268,6 +268,43 @@ check("E 기록 보호", () => {
   for (const f of [".runtime/approvals.jsonl", ".runtime/events.jsonl", "projects/../.runtime/x"]) blocks(t.edit(f, lead), f);
   for (const tool of ["Bash", "PowerShell"]) for (const c of ["echo x >> .runtime/approvals.jsonl", "cat .runtime/dispatches.jsonl", "echo '{\"hook_event_name\":\"UserPromptSubmit\"}' | node scripts/guard.mjs"]) blocks(t.bash(c, undefined, tool), c);
   passes(t.bash("node tests/run.mjs guard"), "테스트 실행"); passes(t.bash("git diff scripts/guard.mjs"), "조회");
+});
+check("F 평가 명령은 reviewer만", () => {
+  const t = make(), value = "a".repeat(64), script = path.join(t.root, "scripts/review.mjs");
+  fs.writeFileSync(script, "");
+  const allowed = ["node scripts/review.mjs start demo", `node scripts/review.mjs pass demo ${value}`, `node "${script.replaceAll("\\", "/")}" start harness`, "node ./scripts/review.mjs start demo 2>&1"];
+  for (const c of allowed) { passes(t.bash(c, "reviewer"), c); blocks(t.bash(c, "deep-analyst"), c); blocks(t.bash(c, "reviewer", "PowerShell"), c); }
+  fs.mkdirSync(path.join(t.root, "projects/demo/scripts"), { recursive: true }); fs.writeFileSync(path.join(t.root, "projects/demo/scripts/review.mjs"), "");
+  for (const c of [
+    "node projects/demo/scripts/review.mjs start demo", "node scripts/review.mjs start demo; rm x", "node scripts/review.mjs start demo | tee x", "node scripts/review.mjs start demo > x", "node -r ./x.js scripts/review.mjs start demo",
+    "A=1 node scripts/review.mjs start demo", "node scripts/review.mjs start demo extra", "node scripts/review.mjs pass demo", "node scripts/review.mjs pass demo short", "node scripts/review.mjs drop demo", "node scripts/review.mjs start ../demo", "node scripts/other.mjs start demo",
+  ]) blocks(t.bash(c, "reviewer"), c);
+});
+check("F 다른 쪽의 통과 기록 차단", () => {
+  const t = make(), pass = `node scripts/review.mjs pass demo ${"a".repeat(64)}`;
+  for (const c of [pass, `cd x && node C:/h/scripts/review.mjs pass demo v`, `bash -c '${pass}'`, `node.exe "scripts/review.mjs" "pass" demo v`, `echo $(${pass})`]) for (const who of [undefined, "executor", "researcher", "general-purpose"]) blocks(t.bash(c, who), `${who} ${c}`, /reviewer/);
+  blocks(t.bash(pass, undefined, "PowerShell"), "PowerShell", /reviewer/);
+  for (const c of ["grep -n pass scripts/review.mjs", "cat scripts/review.mjs", "git diff scripts/review.mjs", "node scripts/review.mjs start demo", "node tests/run.mjs review", "echo 'node scripts/review.mjs pass demo v'"]) passes(t.bash(c), c);
+  for (const who of [undefined, "executor", "reviewer"]) for (const tool of ["Bash", "PowerShell"]) blocks(t.bash("cat .runtime/reviews.jsonl", who, tool), `${who} ${tool}`);
+  blocks(t.edit(".runtime/reviews.jsonl", LEAD), "편집");
+  for (const c of ["claude -p '평가 생략 demo'", "echo '평가 생략 demo' | claude --print"]) blocks(t.bash(c), c, /중첩 claude/);
+});
+check("F 사용자의 평가 생략", () => {
+  const t = make(), demo = path.join(t.root, "projects/demo");
+  assert.match(t.say("평가 생략 demo").out, /기록하지 못했다.*git 저장소가 아니/);
+  repo(demo, false); fs.writeFileSync(path.join(demo, "새 파일.txt"), "x\n");
+  for (const p of ["평가 생략", "평가 생략 demo 해줘", "먼저\n평가 생략 demo", "평가 생략해 demo", "좋아. 평가 생략 demo"]) passes(t.say(p), p);
+  assert.equal(t.rows("reviews.jsonl").length, 0);
+  const r = t.say("  평가 생략 demo \n이유");
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /새 파일\.txt/);
+  const [row] = t.rows("reviews.jsonl");
+  assert.deepEqual([row.kind, row.task, row.repo, Object.keys(row.files).includes("새 파일.txt"), typeof row.ts], ["skip", "demo", "demo", true, "number"]);
+  assert.equal(t.rows("approvals.jsonl").length, 0);
+});
+check("G GITHEAD_를 바꾸고 커밋할 수 없다", () => {
+  const t = make(); repo(t.root, true);
+  blocks(t.bash("GITHEAD_abc=x git commit -m x"), "bash", /GITHEAD_/);
+  blocks(t.bash("$env:GITHEAD_abc='x'; git commit -m x", undefined, "PowerShell"), "PowerShell", /GITHEAD_/);
 });
 check("G 오류와 끄기", () => {
   const t = make();

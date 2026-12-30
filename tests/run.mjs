@@ -19,14 +19,14 @@ const suites = {
   verify: dir => ["check-verify.mjs", dir],
   research: dir => ["check-research.mjs", dir],
   docs: () => ["check-docs.mjs"],
-  "lint-E": dir => ["check-lint.mjs", dir, "E"],
-  "lint-F": dir => ["check-lint.mjs", dir, "F"],
-  "lint-G": dir => ["check-lint.mjs", dir, "G"],
-  "lint-HIJ": dir => ["check-lint.mjs", dir, "HIJ"],
-  "lint-KL": dir => ["check-lint.mjs", dir, "KL"],
+  "guard-F": dir => ["check-guard.mjs", dir, "F"],
+  "review-A": dir => ["check-review.mjs", dir, "A"],
+  "review-C": dir => ["check-review.mjs", dir, "C"],
+  "review-M": dir => ["check-review.mjs", dir, "M"],
 };
-const groups = { commit: ["commit-RSTU", "commit-VZ"], guard: ["guard-A", "guard-BC", "guard-D", "guard-E", "guard-G"], lint: ["lint-E", "lint-F", "lint-G", "lint-HIJ", "lint-KL"] };
-const names = process.argv.slice(2).length ? process.argv.slice(2).flatMap(name => groups[name] ?? name) : Object.keys(suites);
+const groups = { commit: ["commit-RSTU", "commit-VZ"], guard: ["guard-A", "guard-BC", "guard-D", "guard-E", "guard-F", "guard-G"], review: ["review-A", "review-C", "review-M"] };
+const slowest = ["commit-RSTU", "commit-VZ", "review-C", "review-A", "review-M", "guard-G", "research", "guard-BC", "verify"];
+const names = process.argv.slice(2).length ? process.argv.slice(2).flatMap(name => groups[name] ?? name) : [...new Set([...slowest, ...Object.keys(suites)])];
 const unknown = names.filter(name => !suites[name]);
 if (unknown.length) { console.error(`알 수 없는 테스트: ${unknown.join(", ")} (가능: ${[...Object.keys(groups), ...Object.keys(suites)].join(", ")})`); process.exit(2); }
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
@@ -44,6 +44,9 @@ await Promise.all(Array.from({ length: limit }, async () => {
 }));
 for (const { name, code, output } of results) console.log(`== ${name} (exit ${code})\n${output.trim()}`);
 const failed = results.filter(r => r.code !== 0).map(r => r.name);
-if (!failed.length) fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+if (!failed.length) {
+  try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  catch { console.log(`임시 폴더를 지우지 못했다: ${temp}`); }
+}
 console.log(failed.length ? `FAILED ${failed.join(" ")} (${temp})` : "ALL_OK");
 process.exit(failed.length ? 1 : 0);

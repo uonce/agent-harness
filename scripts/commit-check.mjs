@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { headOf, indexChanges, reviews } from "./review.mjs";
 
 const self = fileURLToPath(import.meta.url);
 const tower = path.resolve(path.dirname(self), "..");
@@ -137,7 +138,7 @@ function inspect(top) {
 }
 
 function run(command, cwd, limit) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHEAD_)/i.test(key)));
   return new Promise((resolve, reject) => {
     const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "inherit", "inherit"], detached: !windows, windowsHide: true });
     let timedOut = false;
@@ -151,6 +152,19 @@ function run(command, cwd, limit) {
   });
 }
 
+function reviewed(top, name) {
+  const merging = (read(path.resolve(top, git(top, "rev-parse", "--git-path", "MERGE_HEAD").trim())) ?? "").split(/\r?\n/).filter(Boolean);
+  if (!merging.length && Object.keys(process.env).some(key => /^GITHEAD_/i.test(key))) return;
+  const files = indexChanges(top, headOf(top));
+  const names = merging.reduce((left, parent) => {
+    const other = indexChanges(top, parent);
+    return left.filter(file => Object.hasOwn(other, file));
+  }, Object.keys(files));
+  const records = reviews(tower).filter(record => record.repo === name);
+  const missing = names.filter(file => !records.some(record => Object.hasOwn(record.files, file) && record.files[file] === files[file]));
+  if (missing.length) throw new Error(`평가를 받지 않았거나 평가 뒤에 바뀐 파일이 있다: ${missing.join(", ")}. reviewer에게 평가를 맡긴다(node scripts/review.mjs start ${name}). 평가 없이 커밋할지는 사용자가 '평가 생략 ${name}'을 입력해 정한다.`);
+}
+
 async function check() {
   const top = git(".", "rev-parse", "--show-toplevel").trim();
   const found = repositories(tower).find(([, dir]) => real(dir) === real(top));
@@ -158,9 +172,12 @@ async function check() {
   const config = JSON.parse(read(path.join(tower, "config.json")) ?? "{}");
   const command = found && Object.hasOwn(config.commit_tests ?? {}, name) ? config.commit_tests[name] : null;
   if (!command) throw new Error(`'${name}' 저장소의 테스트 명령이 없다. ${path.join(tower, "config.json")}의 commit_tests.${name}에 테스트 명령을 정해라.`);
+  const listed = Object.hasOwn(config, "commit_review") ? config.commit_review : [];
+  if (!Array.isArray(listed)) throw new Error(`${path.join(tower, "config.json")}의 commit_review는 저장소 이름을 담은 배열이어야 한다. 값을 고친다.`);
   const before = inspect(top);
   if (before.mixed.length) throw new Error(`스테이지에 올린 파일에 올리지 않은 수정이 더 있다: ${before.mixed.join(", ")}`);
   if (before.untracked.length) throw new Error(`git에 올리지 않았거나 이번 커밋에 넣지 않은 새 파일이 있다: ${before.untracked.join(", ")}. 커밋에 넣거나 .gitignore에 적는다.`);
+  if (listed.includes(name)) reviewed(top, name);
   const seconds = Number(config.timeouts_sec?.execute) || 600;
   const { code, timedOut } = await run(command, top, seconds * 1000);
   if (timedOut) throw new Error(`테스트가 ${seconds}초를 넘었다: ${command}`);

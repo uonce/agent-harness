@@ -9,7 +9,7 @@ const [folder, only = "RSTUVZ"] = process.argv.slice(2), dir = path.resolve(fold
 fs.mkdirSync(dir, { recursive: true });
 const globalConfig = path.join(dir, "gitconfig");
 fs.writeFileSync(globalConfig, "[user]\n\tname = t\n\temail = t@example.com\n");
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|GITHEAD_)/i.test(key)));
 Object.assign(env, { GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" });
 
 let failed = 0, count = 0;
@@ -49,7 +49,7 @@ const settings = (root, command = "node test.mjs", extra = {}) =>
   write(root, "config.json", JSON.stringify({ commit_tests: command === null ? {} : { harness: command }, ...extra }));
 function tower({ installed = true } = {}) {
   const root = path.join(dir, `t${++count}`);
-  for (const file of ["scripts/commit-check.mjs", ".githooks/pre-commit", ".githooks/pre-merge-commit", ".gitattributes"]) {
+  for (const file of ["scripts/commit-check.mjs", "scripts/review.mjs", "scripts/spec.mjs", ".githooks/pre-commit", ".githooks/pre-merge-commit", ".gitattributes"]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(path.join(source, file), path.join(root, file));
   }

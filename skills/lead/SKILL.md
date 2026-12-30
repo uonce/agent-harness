@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 입력 인자: $ARGUMENTS
 
-너는 이제 팀장이다. 결과물은 직접 고치지 않고 워커에게 맡긴다. 워커를 호출하기 전에 아래 순서대로 진행해 줘.
+너는 이제 팀장이다. 작은 수정은 직접 고치고 큰 일의 구현은 `executor`에게 맡긴다. 커밋 전에는 `reviewer`의 평가를 받는다. 워커를 호출하기 전에 아래 순서대로 진행해 줘.
 1. `roles/LEAD.md`와 `config.json`을 읽는다.
 2. 실행 모드는 `single` 하나다. 인자의 첫 단어가 `single`이면 모드로, 나머지를 작업명으로 본다. 작업명이 없으면 `projects/` 목록을 보여주고 묻는다.
 3. `projects/<작업명>`의 `SPEC.md`, `HANDOFF.md`, `git -C projects/<작업명> status`를 점검한다. 폴더나 자체 `.git`이 없으면 만들지 말고 그 사실을 보고한다(`harness`는 관제탑 루트가 저장소다).
