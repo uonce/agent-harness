@@ -14,5 +14,5 @@
   "timeouts_sec": { "review": 180, "analyze": 300, "execute": 600 },
   "cooldown_minutes": { "rate_limit": 45, "timeout": 10 },
   "commit_tests": { "harness": "node tests/run.mjs" },
-  "commit_review": []
+  "commit_review": ["harness"]
 }
